@@ -150,6 +150,20 @@
   </main>
 </div>
 
+<!-- ───────── 更新提示 ───────── -->
+<div class="update-toast is-hidden" id="updateToast" role="status" aria-live="polite">
+  <div class="ut-head">
+    <span class="ut-dot" aria-hidden="true"></span>
+    <span class="ut-title" id="utTitle">有新版本可用</span>
+    <button class="ut-x" id="utClose" aria-label="关闭提示" title="稍后再说">✕</button>
+  </div>
+  <p class="ut-body" id="utBody"></p>
+  <div class="ut-actions">
+    <button class="mini-btn" id="utGo">查看更新</button>
+    <button class="mini-btn" id="utSkip">忽略此版本</button>
+  </div>
+</div>
+
 <!-- ───────── 设置面板 ───────── -->
 <div class="sheet-backdrop is-hidden" id="sheetBackdrop"></div>
 <section class="sheet is-hidden" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
@@ -252,6 +266,18 @@
       <div class="kv"><span>版本</span><span id="envVersion">—</span></div>
       <div class="kv"><span>管理员权限</span><span id="envAdmin">—</span></div>
       <p class="group-desc" id="envNote">若游戏以管理员身份运行，本程序也需要管理员权限，否则注入会被系统拦截。</p>
+    </div>
+
+    <div class="group">
+      <h3>更新</h3>
+      <div class="switch-row">
+        <span class="field-label">启动时检查更新</span>
+        <button class="switch" id="swUpdate" role="switch" aria-checked="true" aria-label="启动时检查更新"></button>
+      </div>
+      <p class="group-desc">每次启动会询问 Gitee 与 GitHub 上的最新版本，只提示、不强制，也不会自动替换程序。</p>
+      <div class="kv"><span>当前版本</span><span id="utCurrent">—</span></div>
+      <div class="kv"><span>最新版本</span><span id="utLatest">未检查</span></div>
+      <div class="kv"><span>操作</span><button class="mini-btn" id="btnCheckUpdate">立即检查</button></div>
     </div>
   </div>
 </section>

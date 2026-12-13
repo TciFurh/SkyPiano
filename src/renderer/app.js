@@ -87,6 +87,17 @@
     cbFill: $('cbFill'),
     cbIcoPlay: $('cbIcoPlay'),
     cbIcoPause: $('cbIcoPause'),
+
+    updateToast: $('updateToast'),
+    utTitle: $('utTitle'),
+    utBody: $('utBody'),
+    utGo: $('utGo'),
+    utSkip: $('utSkip'),
+    utClose: $('utClose'),
+    swUpdate: $('swUpdate'),
+    btnCheckUpdate: $('btnCheckUpdate'),
+    utCurrent: $('utCurrent'),
+    utLatest: $('utLatest'),
   };
 
   const S = {
@@ -118,6 +129,9 @@
     activeIdx: new Set(),
     capturing: -1,
     seekRatio: null,
+    updateInfo: null,
+    skipped: '',
+    updateOn: true,
   };
 
   const ROMAN = ['一', '二', '三', '四', '五'];
@@ -778,6 +792,156 @@
     el.trVal.textContent = String(s.transpose || 0);
   }
 
+  /* ───────────── 更新检查 ───────────── */
+  let updateTimer = null;
+
+  function squashNotes(s) {
+    if (!s) return '';
+    const lines = String(s)
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .map((l) =>
+        l
+          .trim()
+          .replace(/^#{1,6}\s*/, '')
+          .replace(/\*\*(.+?)\*\*/g, '$1')
+          .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+          .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      )
+      .filter(Boolean)
+      .filter((l) => !/^[-=_*]{3,}$/.test(l));
+    const head = [];
+    for (const l of lines) {
+      if (head.length >= 4) break;
+      if (/^使用$|^安装$|^说明$/.test(l) && head.length) break;
+      head.push(l);
+    }
+    return head.join('\n').slice(0, 300);
+  }
+
+  function hideUpdateToast() {
+    if (el.updateToast) el.updateToast.classList.add('is-hidden');
+  }
+
+  function showUpdateToast(info) {
+    if (!el.updateToast) return;
+    el.utTitle.textContent = `新版本 ${info.latest} 可用`;
+    const parts = [`当前 v${info.current} · 来自 ${info.sourceLabel || 'Gitee'}`];
+    const notes = squashNotes(info.notes);
+    if (notes) parts.push(notes);
+    el.utBody.textContent = parts.join('\n\n');
+    el.utBody.scrollTop = 0;
+    el.updateToast.classList.remove('is-hidden');
+  }
+
+  async function checkUpdate(manual) {
+    if (el.btnCheckUpdate) {
+      el.btnCheckUpdate.disabled = true;
+      el.btnCheckUpdate.textContent = '检查中…';
+    }
+    if (el.utLatest) el.utLatest.textContent = '检查中…';
+
+    let info;
+    try {
+      info = await sky.update.check();
+    } catch (e) {
+      info = { ok: false, current: '', error: String((e && e.message) || e) };
+    } finally {
+      if (el.btnCheckUpdate) {
+        el.btnCheckUpdate.disabled = false;
+        el.btnCheckUpdate.textContent = '立即检查';
+      }
+    }
+
+    S.updateInfo = info;
+    if (el.utCurrent && info && info.current) el.utCurrent.textContent = `v${info.current}`;
+    if (el.utLatest) {
+      if (info && info.ok) {
+        el.utLatest.textContent = `v${info.latest}${info.hasUpdate ? ' · 可更新' : ' · 已最新'}`;
+      } else {
+        el.utLatest.textContent = `检查失败${info && info.error ? ' · ' + info.error : ''}`;
+      }
+    }
+
+    if (!info || !info.ok) {
+      if (manual) setStatus('检查更新失败', 'error');
+      return info;
+    }
+    if (!info.hasUpdate) {
+      hideUpdateToast();
+      if (manual) setStatus('已是最新版本', 'ok');
+      return info;
+    }
+    if (!manual && S.skipped && S.skipped === info.version) return info;
+    showUpdateToast(info);
+    if (manual) setStatus(`发现新版本 ${info.latest}`, 'ok');
+    return info;
+  }
+
+  function initUpdate() {
+    S.updateOn = !(S.settings && S.settings.checkUpdate === false);
+    S.skipped = String((S.settings && S.settings.skippedVersion) || '');
+    if (el.swUpdate) setSwitch(el.swUpdate, S.updateOn);
+
+    sky.app
+      .info()
+      .then((inf) => {
+        if (el.utCurrent) el.utCurrent.textContent = `v${inf.version}`;
+        if (el.envVersion) el.envVersion.textContent = `v${inf.version}`;
+      })
+      .catch(() => {});
+
+    if (!S.updateOn) return;
+    clearTimeout(updateTimer);
+    updateTimer = setTimeout(() => {
+      checkUpdate(false).catch(() => {});
+    }, 1600);
+  }
+
+  function bindUpdate() {
+    if (el.utGo) {
+      el.utGo.addEventListener('click', () => {
+        const url = S.updateInfo && S.updateInfo.url;
+        if (url) sky.app.openUrl(url);
+      });
+    }
+    if (el.utSkip) {
+      el.utSkip.addEventListener('click', async () => {
+        const v = S.updateInfo && S.updateInfo.version;
+        hideUpdateToast();
+        if (!v) return;
+        S.skipped = v;
+        try {
+          S.settings = await sky.settings.set({ skippedVersion: v });
+        } catch (e) {
+          /* 存不进去也不影响本次隐藏 */
+        }
+      });
+    }
+    if (el.utClose) el.utClose.addEventListener('click', hideUpdateToast);
+
+    if (el.btnCheckUpdate) {
+      el.btnCheckUpdate.addEventListener('click', () => {
+        checkUpdate(true).catch(() => {});
+      });
+    }
+
+    if (el.swUpdate) {
+      el.swUpdate.addEventListener('click', async () => {
+        const next = !S.updateOn;
+        S.updateOn = next;
+        setSwitch(el.swUpdate, next);
+        try {
+          S.settings = await sky.settings.set({ checkUpdate: next });
+        } catch (e) {
+          /* 忽略 */
+        }
+        if (next) checkUpdate(false).catch(() => {});
+        else hideUpdateToast();
+      });
+    }
+  }
+
   /* ───────────── 事件绑定 ───────────── */
   function bind() {
     // 曲库
@@ -1334,6 +1498,8 @@
     renderKeymapEditor();
     applySettingsToUI();
     bind();
+    bindUpdate();
+    initUpdate();
     await loadLibrary(S.settings.libraryDir);
     refreshGame();
     setInterval(refreshGame, 5000);
@@ -1352,6 +1518,9 @@
     practice: () => el.btnPractice && el.btnPractice.click(),
     editor: () => el.btnNewScore && el.btnNewScore.click(),
     editFile,
-    editCurrent
+    editCurrent,
+    checkUpdate,
+    showUpdateToast,
+    hideUpdateToast
   };
 })();
