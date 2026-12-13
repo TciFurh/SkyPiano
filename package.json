@@ -1,14 +1,15 @@
 {
   "name": "skypiano",
-  "version": "1.0.0",
+  "version": "1.10.0",
   "private": true,
-  "description": "Sky Piano — 光遇自动弹琴",
+  "description": "Sky Piano — 光遇自动弹琴、练习与曲谱编辑",
   "main": "src/main/main.js",
   "scripts": {
     "start": "electron .",
-    "probe": "node test/probe.js"
+    "probe": "node test/probe.js",
+    "pack": "electron-packager . SkyPiano --platform=win32 --arch=x64 --out=dist --overwrite --electron-version=45.7.0 --prune=true --icon=assets/icon.ico"
   },
-  "author": "",
+  "author": "Tloml-Starry",
   "license": "MIT",
   "devDependencies": {
     "@electron/packager": "^20.3.1",

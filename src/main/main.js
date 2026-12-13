@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, globalShortcut, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, globalShortcut, screen, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { Worker } = require('worker_threads');
@@ -8,6 +8,7 @@ const { parseScore, scanLibrary, pickInstrument } = require('./parser');
 const { DEFAULT_SKY_KEYS, ALT_SKY_KEYS, scancodeOf } = require('./scancode');
 const input = require('./input');
 const win32x = require('./win32');
+const updater = require('./updater');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -39,6 +40,8 @@ const DEFAULTS = {
   bgImage: '',
   glassBlur: 28,
   bgDim: 55,
+  checkUpdate: true,
+  skippedVersion: '',
 };
 
 let hotkeyStatus = { toggle: false, stop: false, prev: false, next: false };
@@ -314,6 +317,25 @@ function createWindow() {
             } else if (demo === 'hotkeys') {
               await win.webContents.executeJavaScript('window.__sky.openSheet()');
               await new Promise((r) => setTimeout(r, 520));
+              await win.webContents.executeJavaScript(
+                "document.querySelector('.sheet-body').scrollTop = 99999"
+              );
+              await new Promise((r) => setTimeout(r, 320));
+            } else if (demo === 'update') {
+              const info = await updater.check();
+              console.log('UPDATE ' + JSON.stringify(info));
+              await win.webContents.executeJavaScript(
+                `(() => {
+                   const info = ${JSON.stringify(JSON.stringify(info))};
+                   const o = JSON.parse(info);
+                   if (o && o.ok && o.hasUpdate) window.__sky.showUpdateToast(o);
+                   else window.__sky.showUpdateToast({ latest: '1.99.0', current: o.current || '1.9.0', sourceLabel: 'Gitee', notes: '· 修复练习模式同时按下两个键只成功一个\\n· 编辑器新增框选复制粘贴\\n· 悬浮条支持暂停后展开' });
+                 })()`
+              );
+              await new Promise((r) => setTimeout(r, 400));
+            } else if (demo === 'settings-update') {
+              await win.webContents.executeJavaScript('window.__sky.openSheet()');
+              await new Promise((r) => setTimeout(r, 500));
               await win.webContents.executeJavaScript(
                 "document.querySelector('.sheet-body').scrollTop = 99999"
               );
@@ -735,6 +757,14 @@ function registerIpc() {
     return win.isMaximized();
   });
   ipcMain.handle('window:close', () => win && win.close());
+
+  ipcMain.handle('update:check', () => updater.check());
+
+  ipcMain.handle('app:open-url', (_e, url) => {
+    if (typeof url !== 'string' || !/^https:\/\//i.test(url)) return { ok: false };
+    shell.openExternal(url);
+    return { ok: true };
+  });
 
   ipcMain.handle('app:info', () => ({
     version: app.getVersion(),

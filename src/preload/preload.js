@@ -47,5 +47,9 @@ contextBridge.exposeInMainWorld('sky', {
     info: () => ipcRenderer.invoke('app:info'),
     chooseBg: () => ipcRenderer.invoke('app:choose-bg'),
     confirm: (payload) => ipcRenderer.invoke('app:confirm', payload),
+    openUrl: (url) => ipcRenderer.invoke('app:open-url', url),
+  },
+  update: {
+    check: () => ipcRenderer.invoke('update:check'),
   },
 });
