@@ -20,3 +20,6 @@ desktop.ini
 .vscode/
 .idea/
 *.swp
+
+# 本地发布打包
+release/
