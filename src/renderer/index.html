@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:;" />
+<title>Sky Piano</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="shell">
+
+  <!-- ───────── 侧栏：曲库 ───────── -->
+  <aside class="sidebar" aria-label="曲库">
+    <div class="sidebar-head drag">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 18V6l10-2v12" />
+            <circle cx="6.5" cy="18" r="2.5" />
+            <circle cx="16.5" cy="16" r="2.5" />
+          </svg>
+        </span>
+        <span class="brand-name">Sky Piano</span>
+      </div>
+    </div>
+
+    <div class="search-wrap no-drag">
+      <svg class="search-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+        <circle cx="7" cy="7" r="4.6" />
+        <path d="M10.6 10.6 14 14" />
+      </svg>
+      <input id="search" class="search-input" type="search" placeholder="搜索曲目" autocomplete="off" spellcheck="false" aria-label="搜索曲目" />
+      <span class="search-count" id="searchCount"></span>
+    </div>
+
+    <div class="lib-tabs no-drag" id="libTabs" role="tablist" aria-label="曲库分类">
+      <button class="lib-tab is-on" data-tab="all" role="tab" aria-selected="true">全部</button>
+      <button class="lib-tab" data-tab="fav" role="tab" aria-selected="false">收藏</button>
+      <button class="lib-tab" data-tab="recent" role="tab" aria-selected="false">最近</button>
+    </div>
+
+    <div class="lib" id="lib" role="listbox" aria-label="曲目列表">
+      <div class="lib-empty">
+        <p>正在读取曲库…</p>
+      </div>
+    </div>
+
+    <div class="sidebar-foot no-drag">
+      <button class="ghost-btn" id="btnDir" title="更换曲库目录">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
+          <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.3l1.4 1.6h5.3A1.5 1.5 0 0 1 14 6.1v6.4A1.5 1.5 0 0 1 12.5 14h-9A1.5 1.5 0 0 1 2 12.5z" />
+        </svg>
+        曲库目录
+      </button>
+      <button class="ghost-btn" id="btnOpenFile" title="打开单个曲谱文件">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
+          <path d="M3 2.5h6l4 4v7H3z" />
+          <path d="M8.8 2.6V7h4.2" />
+        </svg>
+        打开文件
+      </button>
+    </div>
+  </aside>
+
+  <!-- ───────── 主区 ───────── -->
+  <main class="main">
+
+    <header class="toolbar drag">
+      <div class="track-info">
+        <h1 id="trackName" class="track-name">选择一首曲子</h1>
+        <p id="trackMeta" class="track-meta">从左侧曲库选择，或打开本地曲谱文件</p>
+      </div>
+
+      <div class="win-controls no-drag">
+        <button class="text-btn" id="btnPractice" title="练习模式（逐音符跟练）">练习</button>
+        <button class="text-btn" id="btnEdit" title="编辑当前曲谱（改音符后覆盖保存）">编辑</button>
+        <button class="text-btn" id="btnNewScore" title="新建曲谱（边弹边录）">新建</button>
+        <button class="icon-btn" id="btnSettings" title="设置" aria-label="设置">
+          <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+            <circle cx="9" cy="9" r="2.4" />
+            <path d="M9 2.2v1.6M9 14.2v1.6M2.2 9h1.6M14.2 9h1.6M4.2 4.2l1.1 1.1M12.7 12.7l1.1 1.1M13.8 4.2l-1.1 1.1M5.3 12.7l-1.1 1.1" />
+          </svg>
+        </button>
+        <span class="win-sep" aria-hidden="true"></span>
+        <button class="win-btn" id="btnMin" title="最小化" aria-label="最小化">–</button>
+        <button class="win-btn" id="btnMax" title="最大化" aria-label="最大化">□</button>
+        <button class="win-btn win-btn--close" id="btnClose" title="关闭" aria-label="关闭">✕</button>
+      </div>
+    </header>
+
+    <section class="stage">
+      <div class="stage-head">
+        <div class="stage-title">
+          <span class="stage-label">琴键</span>
+          <span class="stage-sub" id="keySub">15 键 · 3 行 × 5 列</span>
+        </div>
+        <div class="stage-actions">
+          <div class="seg" id="instSeg" role="tablist" aria-label="声部"></div>
+        </div>
+      </div>
+
+      <div class="keyboard-frame">
+        <div class="keyboard" id="kb" role="group" aria-label="光遇琴键"></div>
+      </div>
+
+      <p class="hint" id="hint"><span class="dot" id="gameDot"></span><span id="gameText">正在检测光遇窗口…</span></p>
+    </section>
+
+    <footer class="transport">
+      <div class="transport-left">
+        <button class="round-btn" id="btnPrev" aria-label="上一首" title="上一首 (Ctrl+Alt+←)">
+          <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5.6" width="2.6" height="12.8" rx="1.1"/><path d="M19 6.6c0-.9-1-1.4-1.7-.9l-8 5.4c-.7.5-.7 1.5 0 2l8 5.4c.7.5 1.7 0 1.7-.9z"/></svg>
+        </button>
+        <button class="play-btn" id="btnPlay" aria-label="播放" title="播放（空格 / Ctrl+Alt+F9 暂停继续，Ctrl+Alt+F10 停止）">
+          <svg id="icoPlay" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.6c0-.9 1-1.5 1.8-1L18.4 11c.8.5.8 1.6 0 2.1L9.8 19.4c-.8.5-1.8-.1-1.8-1z"/></svg>
+          <svg id="icoPause" class="is-hidden" viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="5" width="3.6" height="14" rx="1.2"/><rect x="13.4" y="5" width="3.6" height="14" rx="1.2"/></svg>
+        </button>
+        <button class="round-btn" id="btnStop" aria-label="停止" title="停止 (Esc / Ctrl+Alt+F10)">
+          <svg viewBox="0 0 24 24" fill="currentColor"><rect x="7.5" y="7.5" width="9" height="9" rx="1.6"/></svg>
+        </button>
+        <button class="round-btn" id="btnNext" aria-label="下一首" title="下一首 (Ctrl+Alt+→)">
+          <svg viewBox="0 0 24 24" fill="currentColor"><rect x="15.5" y="5.6" width="2.6" height="12.8" rx="1.1"/><path d="M5 6.6c0-.9 1-1.4 1.7-.9l8 5.4c.7.5.7 1.5 0 2l-8 5.4c-.7.5-1.7 0-1.7-.9z"/></svg>
+        </button>
+      </div>
+
+      <div class="timeline">
+        <div class="bar" id="bar" role="slider" tabindex="0" aria-label="播放进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div class="bar-track"><div class="bar-fill" id="barFill"></div></div>
+          <div class="bar-head" id="barHead"></div>
+        </div>
+        <div class="time-row">
+          <span id="tNow">0:00</span>
+          <span id="tTotal">0:00</span>
+        </div>
+      </div>
+
+      <div class="transport-right">
+        <button class="pill pill--btn" id="speedPill" title="播放速度">1.0×</button>
+        <span class="status" id="status">待机</span>
+      </div>
+    </footer>
+
+    <div class="countdown is-hidden" id="countdown" aria-live="assertive">
+      <div class="countdown-inner">
+        <p class="countdown-tip">把光遇切到前台，琴键会自动开始弹</p>
+        <p class="countdown-num" id="countdownNum">3</p>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- ───────── 设置面板 ───────── -->
+<div class="sheet-backdrop is-hidden" id="sheetBackdrop"></div>
+<section class="sheet is-hidden" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+  <header class="sheet-head">
+    <h2 id="sheetTitle">设置</h2>
+    <button class="icon-btn" id="btnSheetClose" aria-label="关闭设置">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+    </button>
+  </header>
+
+  <div class="sheet-body">
+    <div class="group">
+      <div class="group-head">
+        <h3>键位映射</h3>
+        <button class="mini-btn" id="btnResetKeys">恢复默认</button>
+      </div>
+      <p class="group-desc">点一个键位格，再按键盘上想绑定的按键。默认对应光遇 PC 版。</p>
+      <div class="keymap" id="keymap"></div>
+    </div>
+
+    <div class="group">
+      <h3>演奏</h3>
+      <label class="field">
+        <span class="field-label">按键时长</span>
+        <span class="field-value" id="holdVal">40 ms</span>
+        <input type="range" id="holdRange" min="8" max="90" step="1" value="40" />
+      </label>
+      <label class="field">
+        <span class="field-label">播放速度</span>
+        <span class="field-value" id="speedVal">1.00×</span>
+        <input type="range" id="speedRange" min="0.5" max="2" step="0.05" value="1" />
+      </label>
+      <label class="field">
+        <span class="field-label">起播倒计时</span>
+        <span class="field-value" id="cdVal">3 s</span>
+        <input type="range" id="cdRange" min="0" max="8" step="1" value="3" />
+      </label>
+      <label class="field">
+        <span class="field-label">整体移调</span>
+        <span class="field-value" id="trVal">0</span>
+        <input type="range" id="trRange" min="-7" max="7" step="1" value="0" />
+      </label>
+    </div>
+
+    <div class="group">
+      <h3>试听音色</h3>
+      <p class="group-desc">点琴键和演奏时用它发声。游戏里的音色由你装备的乐器决定，这里只影响本程序。</p>
+      <div class="timbre-grid" id="timbreGrid"></div>
+      <div class="switch-row" style="margin-top: 10px">
+        <span class="field-label">演奏时同步出声</span>
+        <button class="switch" id="swFollow" role="switch" aria-checked="false" aria-label="演奏时同步出声"></button>
+      </div>
+    </div>
+
+    <div class="group">
+      <h3>播放行为</h3>
+      <div class="switch-row">
+        <span class="field-label">循环播放</span>
+        <button class="switch" id="swLoop" role="switch" aria-checked="false" aria-label="循环播放"></button>
+      </div>
+      <div class="switch-row">
+        <span class="field-label">播放时缩成悬浮条</span>
+        <button class="switch" id="swCompact" role="switch" aria-checked="true" aria-label="播放时缩成悬浮条"></button>
+      </div>
+      <p class="group-desc">悬浮条会置顶在屏幕右下角，可随时停止，不会挡住游戏画面。</p>
+    </div>
+
+    <div class="group">
+      <h3>外观</h3>
+      <div class="kv">
+        <span>背景图</span>
+        <span>
+          <button class="mini-btn" id="btnBg">选择图片</button>
+          <button class="mini-btn" id="btnBgClear">清除</button>
+        </span>
+      </div>
+      <label class="field">
+        <span class="field-label">毛玻璃模糊</span>
+        <span class="field-value" id="blurVal">28 px</span>
+        <input type="range" id="blurRange" min="0" max="60" step="1" value="28" />
+      </label>
+      <label class="field">
+        <span class="field-label">背景遮罩</span>
+        <span class="field-value" id="dimVal">55%</span>
+        <input type="range" id="dimRange" min="0" max="90" step="1" value="55" />
+      </label>
+    </div>
+
+    <div class="group">
+      <h3>全局热键</h3>
+      <p class="group-desc">点右侧键位再按新的组合键即可修改，必须带 Ctrl / Alt / Shift 之一。切到游戏里也生效。</p>
+      <div class="kv"><span>暂停 / 继续</span><button class="hotkey-btn" id="hkToggle">Alt+F9</button></div>
+      <div class="kv"><span>停止</span><button class="hotkey-btn" id="hkStop">Alt+F10</button></div>
+      <div class="kv"><span>上一首</span><button class="hotkey-btn" id="hkPrev">Ctrl+Alt+←</button></div>
+      <div class="kv"><span>下一首</span><button class="hotkey-btn" id="hkNext">Ctrl+Alt+→</button></div>
+    </div>
+
+    <div class="group">
+      <h3>运行环境</h3>
+      <div class="kv"><span>版本</span><span id="envVersion">—</span></div>
+      <div class="kv"><span>管理员权限</span><span id="envAdmin">—</span></div>
+      <p class="group-desc" id="envNote">若游戏以管理员身份运行，本程序也需要管理员权限，否则注入会被系统拦截。</p>
+    </div>
+  </div>
+</section>
+
+  <div class="tooltip" id="tooltip" role="tooltip"></div>
+
+<!-- ───────── 演奏悬浮条 ───────── -->
+<div class="compact-bar" id="compactBar">
+  <div class="cb-top">
+    <span class="cb-name" id="cbName">未选择曲目</span>
+    <span class="cb-time" id="cbTime">0:00 / 0:00</span>
+  </div>
+  <div class="cb-mid">
+    <button class="cb-btn" id="cbPrev" aria-label="上一首" title="上一首 (Ctrl+Alt+←)">
+      <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="2.4" height="12" rx="1"/><path d="M19 7c0-.8-.9-1.3-1.6-.8l-7.6 5c-.6.4-.6 1.3 0 1.7l7.6 5c.7.5 1.6 0 1.6-.8z"/></svg>
+    </button>
+    <button class="cb-btn cb-btn--play" id="cbPlay" aria-label="播放" title="播放 / 暂停 (空格)">
+      <svg id="cbIcoPlay" viewBox="0 0 24 24" fill="currentColor"><path d="M8.5 6.2c0-.8.9-1.3 1.6-.9l8.4 5.5c.6.4.6 1.3 0 1.7l-8.4 5.5c-.7.4-1.6-.1-1.6-.9z"/></svg>
+      <svg id="cbIcoPause" class="is-hidden" viewBox="0 0 24 24" fill="currentColor"><rect x="7.2" y="5.6" width="3.4" height="12.8" rx="1.2"/><rect x="13.4" y="5.6" width="3.4" height="12.8" rx="1.2"/></svg>
+    </button>
+    <button class="cb-btn" id="cbStop" aria-label="停止" title="停止 (Esc)">
+      <svg viewBox="0 0 24 24" fill="currentColor"><rect x="7.5" y="7.5" width="9" height="9" rx="1.6"/></svg>
+    </button>
+    <button class="cb-btn" id="cbNext" aria-label="下一首" title="下一首 (Ctrl+Alt+→)">
+      <svg viewBox="0 0 24 24" fill="currentColor"><rect x="15.6" y="6" width="2.4" height="12" rx="1"/><path d="M5 7c0-.8.9-1.3 1.6-.8l7.6 5c.6.4.6 1.3 0 1.7l-7.6 5c-.7.5-1.6 0-1.6-.8z"/></svg>
+    </button>
+    <div class="cb-bar"><div class="cb-fill" id="cbFill"></div></div>
+  </div>
+  <div class="cb-tip">
+    <span>空格 播放</span><span class="cb-dot">·</span><span>Ctrl+Alt+← → 切歌</span><span class="cb-dot">·</span><span>Esc 停止</span>
+  </div>
+</div>
+
+<script src="synth.js"></script>
+<script src="practice.js"></script>
+<script src="editor.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
