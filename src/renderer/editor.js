@@ -212,8 +212,7 @@ window.ScoreEditor = (() => {
       '    <button class="mini-btn" id="edZoomIn">放大</button>',
       '  </div>',
       '</div>',
-      '<p class="ed-tip">左键加/删音符 · 拖拽空白移动播放头 · 右键框选 · Ctrl+C/X/V 复制剪切粘贴 · Delete 删除选区 · 空格拖动平移 · 滚轮缩放 · Ctrl+Z 撤销</p>',
-      '<div class="ed-toast is-hidden" id="edToast"></div>'
+      '<p class="ed-tip">左键加/删音符 · 拖拽空白移动播放头 · 右键框选 · Ctrl+C/X/V 复制剪切粘贴 · Delete 删除选区 · 空格拖动平移 · 滚轮缩放 · Ctrl+Z 撤销</p>'
     ].join('');
     document.body.appendChild(layer);
 
@@ -780,6 +779,7 @@ window.ScoreEditor = (() => {
 
   /* ───────── 开关 ───────── */
   function resetCommon() {
+    try { if (window.__sky && window.__sky.exitCompact) window.__sky.exitCompact(); } catch (_) {}
     ed.playhead = 0;
     ed.scrollT = 0;
     ed.span = 9000;
