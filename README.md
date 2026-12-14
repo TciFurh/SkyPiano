@@ -20,13 +20,13 @@
 
 | 版本 | 说明 | Gitee | GitHub |
 | --- | --- | --- | --- |
-| v1.10.0 安装版 | 95 MB，装到 `Program Files`，带卸载 | [下载][g-setup] | [下载][h-setup] |
-| v1.10.0 免安装 | 86 MB，解压即用 | [下载][g-port] | [下载][h-port] |
+| v1.12.0 安装版 | 95 MB，装到 `Program Files`，带卸载 | [下载][g-setup] | [下载][h-setup] |
+| v1.12.0 免安装 | 86 MB，解压即用 | [下载][g-port] | [下载][h-port] |
 
-[g-setup]: https://gitee.com/Tloml-Starry/SkyPiano/releases/download/v1.10.0/SkyPiano-Setup-1.10.0.exe
-[h-setup]: https://github.com/TciFurh/SkyPiano/releases/download/v1.10.0/SkyPiano-Setup-1.10.0.exe
-[g-port]: https://gitee.com/Tloml-Starry/SkyPiano/releases/download/v1.10.0/SkyPiano-v1.10.0-win32-x64.7z
-[h-port]: https://github.com/TciFurh/SkyPiano/releases/download/v1.10.0/SkyPiano-v1.10.0-win32-x64.7z
+[g-setup]: https://gitee.com/Tloml-Starry/SkyPiano/releases/download/v1.12.0/SkyPiano-Setup-1.12.0.exe
+[h-setup]: https://github.com/TciFurh/SkyPiano/releases/download/v1.12.0/SkyPiano-Setup-1.12.0.exe
+[g-port]: https://gitee.com/Tloml-Starry/SkyPiano/releases/download/v1.12.0/SkyPiano-v1.12.0-win32-x64.7z
+[h-port]: https://github.com/TciFurh/SkyPiano/releases/download/v1.12.0/SkyPiano-v1.12.0-win32-x64.7z
 
 免安装版需要 7-Zip 或 Bandizip 解压。历史版本在 [Gitee Releases](https://gitee.com/Tloml-Starry/SkyPiano/releases) / [GitHub Releases](https://github.com/TciFurh/SkyPiano/releases)。
 
@@ -151,6 +151,7 @@ SkyPiano/
 │  └─ renderer/            界面（HTML + CSS + 原生 JS）
 │     ├─ app.js            主界面、曲库、演奏、热键、更新提示
 │     ├─ practice.js       练习模式
+│     ├─ recorder.js       录制成谱
 │     ├─ editor.js         曲谱编辑器
 │     └─ synth.js          Web Audio 合成器
 ├─ installer/setup.nsi     NSIS 安装脚本
