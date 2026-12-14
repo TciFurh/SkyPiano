@@ -100,6 +100,14 @@
     btnCheckUpdate: $('btnCheckUpdate'),
     utCurrent: $('utCurrent'),
     utLatest: $('utLatest'),
+
+    notice: $('notice'),
+    ntTitle: $('ntTitle'),
+    ntBody: $('ntBody'),
+    ntTag: $('ntTag'),
+    ntLink: $('ntLink'),
+    ntMute: $('ntMute'),
+    ntOk: $('ntOk'),
   };
 
   const S = {
@@ -1679,6 +1687,101 @@
     });
   }
 
+  /* ───────────── 公告 ───────────── */
+  let noticeCur = null;
+
+  function showNotice(n) {
+    if (!el.notice || !n) return;
+    noticeCur = n;
+    el.ntTitle.textContent = n.title || '公告';
+    el.ntBody.textContent = n.body || '';
+    el.ntBody.scrollTop = 0;
+    const important = n.level === 'important';
+    el.ntTag.textContent = important ? '重要' : '公告';
+    el.ntTag.classList.toggle('is-important', important);
+
+    if (n.link && n.link.url) {
+      el.ntLink.textContent = n.link.text || '查看详情';
+      el.ntLink.classList.remove('is-hidden');
+      el.ntLink.onclick = (e) => {
+        e.preventDefault();
+        sky.app.openUrl(n.link.url);
+      };
+    } else {
+      el.ntLink.classList.add('is-hidden');
+      el.ntLink.onclick = null;
+    }
+    el.notice.classList.remove('is-hidden');
+  }
+
+  async function dismissNotice(mute) {
+    const n = noticeCur;
+    noticeCur = null;
+    if (el.notice) el.notice.classList.add('is-hidden');
+    if (!n) return;
+    try {
+      // 记下看过的公告；选「不再提醒」才置 muted，同一条之后不再弹
+      S.settings = await sky.settings.set({ noticeSeenId: n.id, noticeMuted: !!mute });
+    } catch (_) {
+      /* 存不进去也照样关掉，不影响使用 */
+    }
+  }
+
+  function bindNotice() {
+    if (el.ntOk) el.ntOk.addEventListener('click', () => dismissNotice(false));
+    if (el.ntMute) el.ntMute.addEventListener('click', () => dismissNotice(true));
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if (!el.notice || el.notice.classList.contains('is-hidden')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dismissNotice(false);
+    }, true);
+  }
+
+  function whenSplashDone(cb) {
+    const sp = document.getElementById('splash');
+    if (!sp) {
+      setTimeout(cb, 600);
+      return;
+    }
+    let fired = false;
+    const fire = () => {
+      if (fired) return;
+      fired = true;
+      setTimeout(cb, 240); // 让主界面彻底落定再弹
+    };
+    sp.addEventListener('animationend', (e) => {
+      if (e.animationName === 'splashOut') fire();
+    });
+    setTimeout(fire, 6000); // 动画没跑起来时的兜底
+  }
+
+  function initNotice() {
+    bindNotice();
+    if (!sky.notice) return;
+    // 等开场动画整层淡出之后再问，别和启动动画抢注意力
+    whenSplashDone(async () => {
+      if (S.state === 'playing' || S.state === 'paused') return;
+      if (window.PracticeMode && window.PracticeMode.isOpen()) return;
+      if (window.ScoreEditor && window.ScoreEditor.isOpen()) return;
+      if (window.Recorder && window.Recorder.isOpen()) return;
+
+      let n = null;
+      try {
+        n = await sky.notice.check();
+      } catch (_) {
+        return;
+      }
+      if (!n || !n.id || noticeCur) return;
+
+      const seen = String((S.settings && S.settings.noticeSeenId) || '');
+      const muted = !!(S.settings && S.settings.noticeMuted);
+      if (muted && seen === n.id) return; // 同一条公告已经说过不再提醒
+      showNotice(n);
+    });
+  }
+
   /* ───────────── 启动 ───────────── */
   async function boot() {
     // 兜底：万一主进程的 is-live 没送到，1.1 秒后自己放行，别让界面一直黑着
@@ -1709,6 +1812,7 @@
     bind();
     bindUpdate();
     initUpdate();
+    initNotice();
     await loadLibrary(S.settings.libraryDir);
     refreshGame();
     setInterval(refreshGame, 5000);
@@ -1733,6 +1837,8 @@
     hideUpdateToast,
     nav: navTrack,
     exitCompact,
-    enterCompact
+    enterCompact,
+    showNotice,
+    dismissNotice
   };
 })();

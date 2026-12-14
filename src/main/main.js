@@ -43,6 +43,8 @@ const DEFAULTS = {
   checkUpdate: true,
   skippedVersion: '',
   hkMigrated: false,
+  noticeSeenId: '',
+  noticeMuted: false,
 };
 
 let hotkeyStatus = { toggle: false, stop: false, prev: false, next: false };
@@ -195,7 +197,7 @@ function createWindow() {
               // 把动画停在文字刚好清晰、还没开始淡出的位置
               await new Promise((r) => setTimeout(r, 1300));
               await win.webContents.executeJavaScript(
-                "document.getAnimations().filter(a => (a.animationName || '').startsWith('splash')).forEach(a => { try { a.pause(); a.currentTime = 1240; } catch (e) {} })"
+                "document.getAnimations().filter(a => (a.animationName || '').startsWith('splash')).forEach(a => { try { a.pause(); a.currentTime = 1620; } catch (e) {} })"
               );
               await new Promise((r) => setTimeout(r, 240));
             } else if (demo === 'sheet') {
@@ -432,6 +434,17 @@ function createWindow() {
                 "JSON.stringify({edOpen: window.ScoreEditor.isOpen(), count: document.querySelectorAll('.ed-note').length})"
               );
               console.log('REC_DONE ' + recInfo);
+            } else if (demo === 'notice') {
+              await win.webContents.executeJavaScript(
+                `window.__sky.showNotice({
+                   id: 'demo-1',
+                   title: 'v1.13.0 已发布：录制成谱上线',
+                   body: '【新增】照着琴键弹一遍就能生成曲谱\\n点工具栏「录制」，第一个音自动起表，弹完直接进编辑器微调，导出的格式和现有曲谱完全一致。\\n\\n【调整】开场动画放慢，文字聚焦更从容\\n\\n【说明】这是公告功能的第一次使用\\n以后每次有新公告都会在这里出现；不想再看到同一份公告，可以点「不再提醒」。',
+                   level: 'info',
+                   link: { text: '查看更新说明', url: 'https://gitee.com/Tloml-Starry/SkyPiano/releases' }
+                 })`
+              );
+              await new Promise((r) => setTimeout(r, 520));
             } else if (demo === 'hotkey-rec') {
               await win.webContents.executeJavaScript('window.__sky.openSheet()');
               await new Promise((r) => setTimeout(r, 520));
@@ -952,6 +965,7 @@ function registerIpc() {
   ipcMain.handle('window:close', () => win && win.close());
 
   ipcMain.handle('update:check', () => updater.check());
+  ipcMain.handle('notice:check', () => updater.checkNotice());
 
   ipcMain.handle('app:open-url', (_e, url) => {
     if (typeof url !== 'string' || !/^https:\/\//i.test(url)) return { ok: false };

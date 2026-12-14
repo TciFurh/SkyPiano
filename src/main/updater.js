@@ -145,4 +145,46 @@ async function check() {
   };
 }
 
-module.exports = { check, cmpVer, parseVer };
+module.exports = { check, checkNotice, cmpVer, parseVer };
+
+/**
+ * 拉取公告：仓库根目录的 notice.json，两个平台都试，取 id 较新的一个。
+ * 结构：{ id, title, body, level, link: { text, url } }
+ */
+const NOTICE_URLS = [
+  'https://raw.githubusercontent.com/TciFurh/SkyPiano/main/notice.json',
+  'https://gitee.com/Tloml-Starry/SkyPiano/raw/main/notice.json'
+];
+
+function normalizeNotice(d) {
+  if (!d || typeof d !== 'object') return null;
+  const id = String(d.id || '').trim();
+  const title = String(d.title || '').trim();
+  const body = String(d.body || '').trim();
+  if (!id || !title) return null;
+  const link = d.link && typeof d.link === 'object' && d.link.url ? { text: String(d.link.text || '查看详情'), url: String(d.link.url) } : null;
+  return {
+    id,
+    title: title.slice(0, 80),
+    body: body.slice(0, 4000),
+    level: d.level === 'important' ? 'important' : 'info',
+    link
+  };
+}
+
+async function checkNotice() {
+  const settled = await Promise.all(
+    NOTICE_URLS.map(async (u) => {
+      try {
+        return normalizeNotice(await getJson(u, 6000));
+      } catch (_) {
+        return null;
+      }
+    })
+  );
+  const list = settled.filter(Boolean);
+  if (!list.length) return null;
+  // id 形如 2026-12-15-01，直接按字符串比较足够
+  list.sort((a, b) => String(b.id).localeCompare(String(a.id)));
+  return list[0];
+}

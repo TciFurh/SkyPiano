@@ -1,108 +1,68 @@
-# 把 SkyPiano 发布到 GitHub（建仓 → 推送 → 发 Release → 传附件）
-# 用法：$env:GH_TOKEN='<token>'; .\scripts\release-github.ps1 -Version 1.10.0
+# 一键发布到 GitHub：建 Release + 上传安装包与免安装包（仓库已由 API 创建，脚本只负责发版）
+# 用法：$env:GH_TOKEN='ghp_xxx'; pwsh -File scripts\release-github.ps1 -Version 1.13.0
 param(
-  [Parameter(Mandatory = $true)][string]$Version
+  [Parameter(Mandatory = $true)][string]$Version,
+  [string]$Owner = 'TciFurh',
+  [string]$Repo = 'SkyPiano'
 )
 
 $ErrorActionPreference = 'Stop'
-$Owner = 'TciFurh'
-$Repo = 'SkyPiano'
-$Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
-$Token = $env:GH_TOKEN
-if (-not $Token) { throw '先设置 $env:GH_TOKEN' }
+$root = Split-Path -Parent $PSScriptRoot
+Set-Location -LiteralPath $root
 
-$Headers = @{
-  'User-Agent' = 'SkyPiano'
-  'Authorization' = "Bearer $Token"
-  'Accept' = 'application/vnd.github+json'
-}
+$token = $env:GH_TOKEN
+if (-not $token) { throw '请先设置环境变量 GH_TOKEN' }
 
-function Api {
-  param([string]$Method, [string]$Path, $Body)
-  $uri = "https://api.github.com$Path"
-  if ($Body) {
-    return Invoke-RestMethod -Uri $uri -Method $Method -Headers $Headers -Body ($Body | ConvertTo-Json -Depth 5) -ContentType 'application/json; charset=utf-8' -TimeoutSec 60
-  }
-  return Invoke-RestMethod -Uri $uri -Method $Method -Headers $Headers -TimeoutSec 60
-}
-
-# 1) 身份与仓库
-$me = Api GET '/user'
-Write-Host "登录身份: $($me.login)"
-
-$exists = $true
-try { $null = Api GET "/repos/$Owner/$Repo" } catch { $exists = $false }
-
-if (-not $exists) {
-  Write-Host '创建仓库…'
-  $null = Api POST '/user/repos' @{
-    name = $Repo
-    description = '光遇自动弹琴工具：模拟按键、练习模式、曲谱编辑器'
-    private = $false
-    has_issues = $true
-    has_wiki = $false
-    auto_init = $false
-  }
-  Write-Host '仓库已创建'
-} else {
-  Write-Host '仓库已存在'
-}
-
-# 2) 推送
-Push-Location $Root
-try {
-  $remotes = git remote
-  if ($remotes -notcontains 'github') {
-    git remote add github "git@github.com:$Owner/$Repo.git"
-  } else {
-    git remote set-url github "git@github.com:$Owner/$Repo.git"
-  }
-  git push -u github main
-} finally {
-  Pop-Location
-}
-
-# 3) Release
 $tag = "v$Version"
-$release = $null
+$setup = Join-Path $root "release\SkyPiano-Setup-$Version.exe"
+$portable = Join-Path $root "release\SkyPiano-v$Version-win32-x64.7z"
+foreach ($f in @($setup, $portable)) {
+  if (-not (Test-Path -LiteralPath $f)) { throw "缺少发布文件：$f" }
+}
+
+$changelog = Get-Content -LiteralPath (Join-Path $root 'CHANGELOG.md') -Raw -Encoding utf8
+$pattern = "(?ms)^## $([regex]::Escape($tag))[^\n]*\n(.*?)(?=\n## |\z)"
+$m = [regex]::Match($changelog, $pattern)
+$body = if ($m.Success) { $m.Groups[1].Value.Trim() } else { "详见 CHANGELOG.md" }
+
+$h = @{
+  Authorization          = "token $token"
+  Accept                 = 'application/vnd.github+json'
+  'User-Agent'           = 'SkyPiano'
+  'X-GitHub-Api-Version' = '2022-11-28'
+}
+
+$rel = $null
 try {
-  $release = Api GET "/repos/$Owner/$Repo/releases/tags/$tag"
-  Write-Host "Release $tag 已存在 (id=$($release.id))"
+  $rel = Invoke-RestMethod -Method Get -Uri "https://api.github.com/repos/$Owner/$Repo/releases/tags/$tag" -Headers $h -TimeoutSec 60
+  Write-Host "已存在 Release $tag（id=$($rel.id)），复用"
 } catch {
-  Write-Host "创建 Release $tag…"
-  $notesFile = Join-Path $Root 'CHANGELOG.md'
-  $notes = ''
-  if (Test-Path $notesFile) {
-    $all = Get-Content $notesFile -Raw -Encoding UTF8
-    $m = [regex]::Match($all, "(?ms)^## v$([regex]::Escape($Version)).*?(?=^## v|\z)")
-    if ($m.Success) { $notes = $m.Value.Trim() }
-  }
-  $release = Api POST "/repos/$Owner/$Repo/releases" @{
-    tag_name = $tag
-    name = "Sky Piano $tag"
-    body = $notes
-    target_commitish = 'main'
-    draft = $false
-    prerelease = $false
+  Write-Host "创建 Release $tag"
+  $payload = @{ tag_name = $tag; name = "SkyPiano $tag"; body = $body; draft = $false; prerelease = $false } | ConvertTo-Json
+  $rel = Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$Owner/$Repo/releases" -Headers $h `
+    -Body ([System.Text.Encoding]::UTF8.GetBytes($payload)) -ContentType 'application/json; charset=utf-8' -TimeoutSec 90
+}
+$relId = $rel.id
+
+# 已存在的同名资产先删掉，保证可重复执行
+$assets = Invoke-RestMethod -Method Get -Uri "https://api.github.com/repos/$Owner/$Repo/releases/$relId/assets" -Headers $h -TimeoutSec 60
+foreach ($f in @($setup, $portable)) {
+  $n = [System.IO.Path]::GetFileName($f)
+  $old = $assets | Where-Object { $_.name -eq $n }
+  if ($old) {
+    $null = Invoke-RestMethod -Method Delete -Uri "https://api.github.com/repos/$Owner/$Repo/releases/assets/$($old.id)" -Headers $h -TimeoutSec 60
+    Write-Host "  删掉旧资产 $n"
   }
 }
 
-# 4) 附件
-$assets = @(
-  (Join-Path $Root "release\SkyPiano-Setup-$Version.exe"),
-  (Join-Path $Root "release\SkyPiano-v$Version-win32-x64.7z")
-)
-foreach ($f in $assets) {
-  if (-not (Test-Path $f)) { Write-Warning "缺少 $f，跳过"; continue }
-  $name = Split-Path -Leaf $f
-  $existing = $release.assets | Where-Object { $_.name -eq $name }
-  if ($existing) { Write-Host "$name 已存在，跳过"; continue }
-
-  Write-Host ("上传 {0} ({1:N1} MB)…" -f $name, ((Get-Item $f).Length / 1MB))
-  $uploadUrl = "https://uploads.github.com/repos/$Owner/$Repo/releases/$($release.id)/assets?name=$([uri]::EscapeDataString($name))"
-  $res = Invoke-RestMethod -Uri $uploadUrl -Method Post -Headers $Headers -InFile $f -ContentType 'application/octet-stream' -TimeoutSec 1800
-  Write-Host "  -> $($res.browser_download_url)"
+foreach ($f in @($setup, $portable)) {
+  $n = [System.IO.Path]::GetFileName($f)
+  $mb = [math]::Round((Get-Item -LiteralPath $f).Length / 1MB, 2)
+  Write-Host "  上传 $n（$mb MB）…"
+  $up = "https://uploads.github.com/repos/$Owner/$Repo/releases/$relId/assets?name=$n"
+  $r = Invoke-RestMethod -Method Post -Uri $up -Headers $h -InFile $f -ContentType 'application/octet-stream' -TimeoutSec 3600
+  Write-Host "  完成：$($r.name)  $([math]::Round($r.size/1MB,2)) MB"
+  Write-Host "  $($r.browser_download_url)"
 }
 
-Write-Host ''
-Write-Host "完成: https://github.com/$Owner/$Repo/releases/tag/$tag"
+Write-Host "发布完成：https://github.com/$Owner/$Repo/releases/tag/$tag"
