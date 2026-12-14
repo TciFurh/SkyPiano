@@ -151,10 +151,21 @@ module.exports = { check, checkNotice, cmpVer, parseVer };
  * 拉取公告：仓库根目录的 notice.json，两个平台都试，取 id 较新的一个。
  * 结构：{ id, title, body, level, link: { text, url } }
  */
-const NOTICE_URLS = [
-  'https://raw.githubusercontent.com/TciFurh/SkyPiano/main/notice.json',
-  'https://gitee.com/Tloml-Starry/SkyPiano/raw/main/notice.json'
+const NOTICE_SOURCES = [
+  // 直连 raw 最快；Gitee 的 raw 偶尔对新文件 404，改走 contents 接口拿 base64
+  { id: 'github', kind: 'raw', url: 'https://raw.githubusercontent.com/TciFurh/SkyPiano/main/notice.json' },
+  { id: 'gitee', kind: 'gitee-api', url: 'https://gitee.com/api/v5/repos/Tloml-Starry/SkyPiano/contents/notice.json?ref=main' },
+  { id: 'jsdelivr', kind: 'raw', url: 'https://cdn.jsdelivr.net/gh/TciFurh/SkyPiano@main/notice.json' }
 ];
+
+function unwrapNotice(src, d) {
+  if (src.kind === 'gitee-api') {
+    if (!d || !d.content) return null;
+    const text = Buffer.from(String(d.content), 'base64').toString('utf8');
+    return JSON.parse(text);
+  }
+  return d;
+}
 
 function normalizeNotice(d) {
   if (!d || typeof d !== 'object') return null;
@@ -174,9 +185,10 @@ function normalizeNotice(d) {
 
 async function checkNotice() {
   const settled = await Promise.all(
-    NOTICE_URLS.map(async (u) => {
+    NOTICE_SOURCES.map(async (src) => {
       try {
-        return normalizeNotice(await getJson(u, 6000));
+        const data = await getJson(src.url, 6000);
+        return normalizeNotice(unwrapNotice(src, data));
       } catch (_) {
         return null;
       }

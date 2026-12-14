@@ -172,7 +172,7 @@ function createWindow() {
     const demoArg = process.argv.find((a) => a.startsWith('--demo='));
     const demo = demoArg ? demoArg.slice('--demo='.length) : null;
 
-    if (shotMode && demo !== 'splash') {
+    if (shotMode && demo !== 'splash' && demo !== 'notice-live') {
       // 截图时跳过开场动画，否则拍到的是黑屏
       win.webContents
         .executeJavaScript(
@@ -434,6 +434,14 @@ function createWindow() {
                 "JSON.stringify({edOpen: window.ScoreEditor.isOpen(), count: document.querySelectorAll('.ed-note').length})"
               );
               console.log('REC_DONE ' + recInfo);
+            } else if (demo === 'notice-live') {
+              // 走真实时序：开场动画 → 动画结束 → 拉公告 → 弹出
+              await new Promise((r) => setTimeout(r, 6200));
+              const st = await win.webContents.executeJavaScript(
+                "JSON.stringify({open: !document.getElementById('notice').classList.contains('is-hidden'), title: document.getElementById('ntTitle').textContent, splashGone: (() => { const s = document.getElementById('splash'); return !s || getComputedStyle(s).visibility === 'hidden' || getComputedStyle(s).opacity === '0'; })()})"
+              );
+              console.log('NOTICE_LIVE ' + st);
+              await new Promise((r) => setTimeout(r, 300));
             } else if (demo === 'notice') {
               await win.webContents.executeJavaScript(
                 `window.__sky.showNotice({
