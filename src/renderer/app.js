@@ -54,6 +54,7 @@
     hkStop: $('hkStop'),
     hkPrev: $('hkPrev'),
     hkNext: $('hkNext'),
+    hkHint: $('hkHint'),
     envVersion: $('envVersion'),
     envElectron: $('envElectron'),
     envAdmin: $('envAdmin'),
@@ -74,6 +75,7 @@
     dimVal: $('dimVal'),
 
     btnPractice: $('btnPractice'),
+    btnRec: $('btnRec'),
     btnEdit: $('btnEdit'),
     btnNewScore: $('btnNewScore'),
     btnPrev: $('btnPrev'),
@@ -132,6 +134,8 @@
     updateInfo: null,
     skipped: '',
     updateOn: true,
+    cdToken: 0,      // 倒计时取消令牌，切歌时自增让旧倒计时失效
+    switching: false // 切歌中：停止事件不要展开主界面
   };
 
   const ROMAN = ['一', '二', '三', '四', '五'];
@@ -351,19 +355,20 @@
   }
 
   /* ───────────── 曲谱 ───────────── */
-  async function openScore(file) {
+  async function openScore(file, opts) {
+    const keepPlay = !!(opts && opts.keepPlay);
     // 暂停中换曲要先把上一首的演奏线程停掉，否则继续播放会串到旧曲谱
-    if (S.state === 'playing' || S.state === 'paused' || S.state === 'countdown') {
+    if (!keepPlay && (S.state === 'playing' || S.state === 'paused' || S.state === 'countdown')) {
       await stopPlay();
     }
-    setStatus('读取中', 'playing');
+    setStatus(keepPlay ? '切换中…' : '读取中', 'playing');
     const res = await sky.score.load(file);
     if (!res.ok) {
       setStatus('失败', 'error');
       el.trackName.textContent = '无法解析';
       el.trackMeta.textContent =
         res.code === 'ENCRYPTED' ? '这首曲谱已加密，无法读取音符' : res.error || '未知错误';
-      return;
+      return false;
     }
 
     const m = res.meta;
@@ -390,14 +395,17 @@
     el.tTotal.textContent = fmtTime(m.duration);
     el.tNow.textContent = '0:00';
     updateBar(0);
-    setStatus('待机');
-    paintActive(new Set());
+    if (!keepPlay) {
+      setStatus('待机');
+      paintActive(new Set());
+    }
 
     document.querySelectorAll('.lib-item').forEach((r) => {
       const on = r.dataset.file === file;
       r.classList.toggle('is-active', on);
       if (on) r.scrollIntoView({ block: 'nearest' });
     });
+    return true;
   }
 
   function syncInstrument() {
@@ -523,11 +531,19 @@
 
   function runCountdown(seekMs) {
     return new Promise((resolve) => {
+      const token = ++S.cdToken;
       let n = S.countdown;
       el.countdown.classList.remove('is-hidden');
       el.countdownNum.textContent = String(n);
       S.state = 'countdown';
       const timer = setInterval(() => {
+        // 切歌 / 手动重开会自增 token，旧倒计时到此为止
+        if (S.cdToken !== token) {
+          clearInterval(timer);
+          el.countdown.classList.add('is-hidden');
+          resolve();
+          return;
+        }
         n--;
         if (n > 0) {
           el.countdownNum.textContent = String(n);
@@ -576,8 +592,11 @@
       setPlayIcon(false);
       paintActive(new Set());
       updateBar(0);
-      setStatus('已停止');
-      exitCompact();
+      // 切歌过程中主进程也会收到 stopped，此时不能把界面从悬浮条展开
+      if (!S.switching) {
+        setStatus('已停止');
+        exitCompact();
+      }
     } else if (msg.type === 'paused') {
       S.state = 'paused';
       setPlayIcon(false);
@@ -667,87 +686,236 @@
     sky.app.info().then((i) => {
       el.envVersion.textContent = `v${i.version} · Electron ${i.electron}`;
       el.envAdmin.textContent = i.admin ? '是' : '否（游戏需同为普通权限）';
-      renderHotkeys(i.hotkeyStatus);
+      if (i.hotkeys) S.settings.hotkeys = i.hotkeys;
+      renderHotkeys(i.hotkeyStatus, i.hotkeyReasons);
     });
   }
 
   const HK_KEYS = ['toggle', 'stop', 'prev', 'next'];
+  const HK_LABEL = { toggle: '暂停/继续', stop: '停止', prev: '上一首', next: '下一首' };
+  const HK_RESERVED = new Set([
+    'alt+f4', 'alt+tab', 'alt+esc', 'alt+space',
+    'control+alt+delete', 'control+alt+backspace', 'control+shift+escape',
+    'control+escape', 'super+tab', 'super+space', 'super+d', 'super+e',
+    'super+i', 'super+l', 'super+r', 'super+s',
+    'super+left', 'super+right', 'super+up', 'super+down',
+  ]);
+
+  let hkRec = null; // { key, btn, before }：当前正在录制的按钮，全局唯一
+  let hkSuspended = false;
 
   function fmtAcc(acc) {
     return String(acc || '—')
-      .replace('Control', 'Ctrl')
-      .replace('Left', '←')
-      .replace('Right', '→')
-      .replace('Up', '↑')
-      .replace('Down', '↓');
+      .replace(/Control/g, 'Ctrl')
+      .replace(/Left/g, '←')
+      .replace(/Right/g, '→')
+      .replace(/Up/g, '↑')
+      .replace(/Down/g, '↓')
+      .replace(/Comma/g, ',')
+      .replace(/Period/g, '.');
   }
 
-  function renderHotkeys(status) {
+  function setHkHint(text, kind) {
+    if (!el.hkHint) return;
+    el.hkHint.textContent = text || '';
+    el.hkHint.classList.toggle('is-warn', kind === 'warn');
+    el.hkHint.classList.toggle('is-ok', kind === 'ok');
+  }
+
+  function renderHotkeys(status, reasons) {
     for (const k of HK_KEYS) {
       const node = el['hk' + k[0].toUpperCase() + k.slice(1)];
       if (!node) continue;
+      if (hkRec && hkRec.key === k) continue; // 录制中的按钮不被重绘
       const acc = (S.settings.hotkeys && S.settings.hotkeys[k]) || '';
-      const busy = !!(status && status[k] === false);
-      node.textContent = busy ? '被占用' : fmtAcc(acc);
-      node.classList.toggle('is-busy', busy);
+      node.classList.remove('is-busy', 'is-rec', 'is-off');
+      if (!acc) {
+        node.textContent = '未设置';
+        node.classList.add('is-off');
+        node.title = '点击后按下组合键';
+        continue;
+      }
+      const bad = !!(status && status[k] === false);
+      const why = (reasons && reasons[k]) || '';
+      if (bad) {
+        node.textContent = '被占用';
+        node.classList.add('is-busy');
+        node.title =
+          why === 'reserved'
+            ? '系统保留组合，注册不了'
+            : why.startsWith('duplicate')
+              ? `与「${HK_LABEL[why.split(':')[1]] || '其他项'}」重复了`
+              : '这个组合已被其他程序占用，按下不会有反应';
+      } else {
+        node.textContent = fmtAcc(acc);
+        node.title = acc;
+      }
+    }
+
+    // 汇总一行提示，避免用户对着红字猜
+    const bad = HK_KEYS.filter((k) => status && status[k] === false && (S.settings.hotkeys?.[k] || ''));
+    if (bad.length && !hkRec) {
+      const parts = bad.map((k) => {
+        const why = (reasons && reasons[k]) || '';
+        if (why === 'reserved') return `${HK_LABEL[k]}：系统保留组合`;
+        if (why.startsWith('duplicate')) return `${HK_LABEL[k]}：与「${HK_LABEL[why.split(':')[1]] || ''}」重复`;
+        return `${HK_LABEL[k]}：${fmtAcc(S.settings.hotkeys[k])} 被占用`;
+      });
+      setHkHint(parts.join('；') + '。点右侧键位换一个组合。', 'warn');
+    } else if (!hkRec) {
+      setHkHint('');
     }
   }
 
+  async function refreshHotkeys() {
+    try {
+      const info = await sky.app.info();
+      if (info && info.hotkeys) S.settings.hotkeys = info.hotkeys;
+      renderHotkeys(info && info.hotkeyStatus, info && info.hotkeyReasons);
+    } catch {
+      /* 忽略 */
+    }
+  }
+
+  const HK_KEYMAP = {
+    ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'Up', ArrowDown: 'Down',
+    ' ': 'Space', Enter: 'Return', Tab: 'Tab', Backspace: 'Backspace',
+    Delete: 'Delete', Insert: 'Insert', Home: 'Home', End: 'End',
+    PageUp: 'PageUp', PageDown: 'PageDown', Escape: 'Escape',
+    ',': 'Comma', '.': 'Period', '/': 'Slash', ';': 'Semicolon', "'": 'Quote',
+    '[': 'BracketLeft', ']': 'BracketRight', '\\': 'Backslash', '`': 'Backquote',
+    '-': 'Minus', '=': 'Equal',
+  };
+
+  // 返回 { acc } 或 { err: 'modifier' | 'unsupported' }
   function toAccelerator(e) {
     const parts = [];
     if (e.ctrlKey) parts.push('Control');
     if (e.altKey) parts.push('Alt');
     if (e.shiftKey) parts.push('Shift');
     if (e.metaKey) parts.push('Super');
-    if (!parts.length) return null;
-    let k = e.key;
-    if (/^F\d{1,2}$/.test(k)) {
-      /* 功能键原样 */
-    } else if (k === 'ArrowLeft') k = 'Left';
-    else if (k === 'ArrowRight') k = 'Right';
-    else if (k === 'ArrowUp') k = 'Up';
-    else if (k === 'ArrowDown') k = 'Down';
-    else if (k === ' ') k = 'Space';
-    else if (k.length === 1) k = k.toUpperCase();
-    else return null;
-    parts.push(k);
-    return parts.join('+');
+    if (!parts.length) return { err: 'modifier' };
+
+    const k = e.key;
+    if (!k || k === 'Unidentified' || k === 'Process' || k === 'Dead') return { err: 'unsupported' };
+
+    let key = null;
+    if (/^F([1-9]|1[0-9]|2[0-4])$/.test(k)) key = k;
+    else if (HK_KEYMAP[k]) key = HK_KEYMAP[k];
+    else if (k.length === 1) key = /[a-z]/i.test(k) ? k.toUpperCase() : k;
+    else return { err: 'unsupported' };
+
+    parts.push(key);
+    return { acc: parts.join('+') };
+  }
+
+  async function hkEnter(key, btn) {
+    if (hkRec) await hkExit(false);
+    hkRec = { key, btn, before: btn.textContent };
+    btn.classList.remove('is-busy', 'is-off');
+    btn.classList.add('is-rec');
+    btn.textContent = '按下组合键…';
+    setHkHint('按下新的组合键，Esc 取消', 'ok');
+    // 关键：先注销全局热键，否则按键在系统层就被吞，页面收不到
+    if (!hkSuspended) {
+      hkSuspended = true;
+      try { await sky.hotkeys.suspend(); } catch { /* 忽略 */ }
+    }
+    document.addEventListener('keydown', hkOnKey, true);
+    document.addEventListener('pointerdown', hkOnOutside, true);
+  }
+
+  async function hkExit(saved) {
+    if (!hkRec) return;
+    const { btn, before } = hkRec;
+    hkRec = null;
+    btn.classList.remove('is-rec');
+    if (!saved) btn.textContent = before;
+    document.removeEventListener('keydown', hkOnKey, true);
+    document.removeEventListener('pointerdown', hkOnOutside, true);
+    if (hkSuspended) {
+      hkSuspended = false;
+      try { await sky.hotkeys.resume(); } catch { /* 忽略 */ }
+    }
+    setHkHint('');
+    await refreshHotkeys();
+  }
+
+  async function hkOnKey(e) {
+    if (!hkRec) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Escape') {
+      await hkExit(false);
+      return;
+    }
+    if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return; // 还在按修饰键
+
+    const r = toAccelerator(e);
+    if (r.err === 'modifier') {
+      setHkHint('必须带上 Ctrl / Alt / Shift 里的至少一个', 'warn');
+      return;
+    }
+    if (r.err) {
+      setHkHint('这个键不支持，换一个', 'warn');
+      return;
+    }
+
+    const acc = r.acc;
+    const low = acc.toLowerCase();
+    if (HK_RESERVED.has(low)) {
+      setHkHint('这是系统保留组合，换一个', 'warn');
+      return;
+    }
+    const dup = HK_KEYS.find(
+      (k) => k !== hkRec.key && (S.settings.hotkeys?.[k] || '').trim().toLowerCase() === low
+    );
+    if (dup) {
+      setHkHint(`与「${HK_LABEL[dup]}」重复了，换一个`, 'warn');
+      return;
+    }
+
+    let probe = { ok: true };
+    try { probe = await sky.hotkeys.probe(acc); } catch { probe = { ok: false, reason: 'occupied' }; }
+    if (!probe.ok) {
+      setHkHint(
+        probe.reason === 'reserved' ? '这是系统保留组合，换一个' : `${fmtAcc(acc)} 被其他程序占用了，换一个`,
+        'warn'
+      );
+      return;
+    }
+
+    // 先落字，再保存，保存后 hkExit 会按真实注册状态重绘
+    if (hkRec) hkRec.btn.textContent = fmtAcc(acc);
+    try {
+      const res = await sky.settings.set({ hotkeys: { [hkRec.key]: acc } });
+      if (res && res.hotkeys) S.settings.hotkeys = res.hotkeys;
+    } catch {
+      setHkHint('保存失败，再试一次', 'warn');
+      return;
+    }
+    await hkExit(true);
+  }
+
+  function hkOnOutside(e) {
+    if (!hkRec) return;
+    if (e.target === hkRec.btn || hkRec.btn.contains(e.target)) return;
+    hkExit(false);
   }
 
   function bindHotkeyButton(btn, key) {
     if (!btn) return;
     btn.addEventListener('click', () => {
-      if (btn.classList.contains('is-rec')) return;
-      const before = btn.textContent;
-      btn.classList.add('is-rec');
-      btn.textContent = '按下组合键…';
-      const onKey = async (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return;
-        if (e.key === 'Escape') {
-          cleanup();
-          btn.textContent = before;
-          return;
-        }
-        const acc = toAccelerator(e);
-        if (!acc) return;
-        cleanup();
-        btn.textContent = fmtAcc(acc);
-        const res = await sky.settings.set({ hotkeys: { [key]: acc } });
-        if (res && res.hotkeys) S.settings.hotkeys = res.hotkeys;
-        const info = await sky.app.info();
-        renderHotkeys(info.hotkeyStatus);
-      };
-      const cleanup = () => {
-        btn.classList.remove('is-rec');
-        document.removeEventListener('keydown', onKey, true);
-      };
-      document.addEventListener('keydown', onKey, true);
+      if (hkRec && hkRec.key === key) {
+        hkExit(false); // 再点一次＝取消
+        return;
+      }
+      hkEnter(key, btn);
     });
   }
 
   function closeSheet() {
+    if (hkRec) hkExit(false);
     el.sheet.classList.add('is-hidden');
     el.sheetBackdrop.classList.add('is-hidden');
     S.capturing = -1;
@@ -1307,10 +1475,34 @@
     let next = cur < 0 ? 0 : cur + dir;
     if (next < 0) next = list.length - 1;
     if (next >= list.length) next = 0;
+
     const wasActive = S.state === 'playing' || S.state === 'paused' || S.state === 'countdown';
-    if (wasActive) await stopPlay();
-    await openScore(list[next].file);
-    if (wasActive) requestPlay();
+
+    if (!wasActive) {
+      await openScore(list[next].file);
+      return;
+    }
+
+    // 演奏中切歌：保持光遇在前台，不展开主界面、不重来倒计时，直接换谱续播
+    S.cdToken++;
+    S.switching = true;
+    try {
+      // 先把光遇切回前台，避免残留按键打到本程序自己的琴键上
+      const f = await sky.game.focus();
+      if (!f || f.ok === false) {
+        setStatus((f && f.error) || '无法切到光遇，已取消切歌', 'error');
+        return;
+      }
+      // 软停旧曲：等 worker 收手，避免新旧两首叠着发
+      await sky.player.stop();
+      await new Promise((r) => setTimeout(r, 90));
+
+      const ok = await openScore(list[next].file, { keepPlay: true });
+      if (!ok) return;
+      await beginPlay(0);
+    } finally {
+      S.switching = false;
+    }
   }
 
   function syncCompactBar() {
@@ -1327,6 +1519,7 @@
 
   /* 物理键盘直接弹奏：命中 keymap 就发声并高亮，不往游戏里发 */
   function onPhysicalKey(e) {
+    if (window.Recorder && window.Recorder.isOpen()) return;
     if (window.PracticeMode && window.PracticeMode.isOpen()) return;
     if (window.ScoreEditor && window.ScoreEditor.isOpen()) return;
     if (document.querySelector('.hotkey-btn.is-rec')) return;
@@ -1364,6 +1557,17 @@
     if (el.cbNext) el.cbNext.addEventListener('click', () => navTrack(1));
     if (el.cbPlay) el.cbPlay.addEventListener('click', () => requestPlay());
     if (el.cbStop) el.cbStop.addEventListener('click', () => stopPlay());
+
+    if (el.btnRec) {
+      el.btnRec.addEventListener('click', () => {
+        if (!window.Recorder) {
+          setStatus('录制模块未加载', 'error');
+          return;
+        }
+        if (S.state === 'playing' || S.state === 'paused') stopPlay();
+        window.Recorder.open(S.settings.keymap, S.score ? S.score.bpm : 120);
+      });
+    }
 
     if (el.btnPractice) {
       el.btnPractice.addEventListener('click', () => {
@@ -1477,6 +1681,11 @@
 
   /* ───────────── 启动 ───────────── */
   async function boot() {
+    // 兜底：万一主进程的 is-live 没送到，1.1 秒后自己放行，别让界面一直黑着
+    setTimeout(() => {
+      if (!document.body.classList.contains('is-live')) document.body.classList.add('is-live');
+    }, 1100);
+
     S.settings = await sky.settings.get();
     S.speed = S.settings.speed;
     S.pressMs = S.settings.pressMs;
@@ -1521,6 +1730,9 @@
     editCurrent,
     checkUpdate,
     showUpdateToast,
-    hideUpdateToast
+    hideUpdateToast,
+    nav: navTrack,
+    exitCompact,
+    enterCompact
   };
 })();

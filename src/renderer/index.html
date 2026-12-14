@@ -7,7 +7,13 @@
 <title>Sky Piano</title>
 <link rel="stylesheet" href="styles.css" />
 </head>
-<body>
+<body class="is-booting">
+<div class="splash" id="splash" aria-hidden="true">
+  <div class="splash-inner">
+    <div class="splash-title"><span class="splash-cn">欢迎使用</span><span class="splash-brand">SkyPiano</span></div>
+    <div class="splash-sub">By Tloml-Starry · 开源免费光遇自动弹琴</div>
+  </div>
+</div>
 <div class="shell">
 
   <!-- ───────── 侧栏：曲库 ───────── -->
@@ -73,6 +79,7 @@
       </div>
 
       <div class="win-controls no-drag">
+        <button class="text-btn" id="btnRec" title="录制新曲谱（照着弹一遍即可成谱）">录制</button>
         <button class="text-btn" id="btnPractice" title="练习模式（逐音符跟练）">练习</button>
         <button class="text-btn" id="btnEdit" title="编辑当前曲谱（改音符后覆盖保存）">编辑</button>
         <button class="text-btn" id="btnNewScore" title="新建曲谱（边弹边录）">新建</button>
@@ -257,8 +264,9 @@
       <p class="group-desc">点右侧键位再按新的组合键即可修改，必须带 Ctrl / Alt / Shift 之一。切到游戏里也生效。</p>
       <div class="kv"><span>暂停 / 继续</span><button class="hotkey-btn" id="hkToggle">Alt+F9</button></div>
       <div class="kv"><span>停止</span><button class="hotkey-btn" id="hkStop">Alt+F10</button></div>
-      <div class="kv"><span>上一首</span><button class="hotkey-btn" id="hkPrev">Ctrl+Alt+←</button></div>
-      <div class="kv"><span>下一首</span><button class="hotkey-btn" id="hkNext">Ctrl+Alt+→</button></div>
+      <div class="kv"><span>上一首</span><button class="hotkey-btn" id="hkPrev">Ctrl+Shift+←</button></div>
+      <div class="kv"><span>下一首</span><button class="hotkey-btn" id="hkNext">Ctrl+Shift+→</button></div>
+      <p class="hk-hint" id="hkHint"></p>
     </div>
 
     <div class="group">
@@ -311,9 +319,38 @@
   </div>
 </div>
 
+<!-- ───────── 录制层 ───────── -->
+<div class="rec is-hidden" id="rec" aria-label="录制新曲谱">
+  <div class="rec-head">
+    <div class="rec-headline">
+      <span class="rec-badge">REC</span>
+      <span class="rec-title">录制新曲谱</span>
+      <span class="rec-stat" id="recStat">0 音符 · 0.0s</span>
+    </div>
+    <div class="rec-fields">
+      <input class="rec-input" id="recName" placeholder="曲名" maxlength="40" />
+      <label class="rec-bpm">BPM<input id="recBpm" type="number" min="30" max="300" step="1" value="120" /></label>
+      <span class="rec-tip" id="recTip">按第一个键开始计时</span>
+    </div>
+  </div>
+
+  <div class="rec-stage">
+    <div class="rec-keys" id="recKeys"></div>
+  </div>
+
+  <div class="rec-foot">
+    <button class="rec-btn" id="recUndo">撤销上一个</button>
+    <button class="rec-btn" id="recClear">全部清空</button>
+    <span class="rec-spacer"></span>
+    <button class="rec-btn" id="recCancel">取消</button>
+    <button class="rec-btn rec-btn-primary" id="recDone">完成，进入编辑</button>
+  </div>
+</div>
+
 <script src="synth.js"></script>
 <script src="practice.js"></script>
 <script src="editor.js"></script>
+<script src="recorder.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

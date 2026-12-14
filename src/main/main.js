@@ -30,7 +30,7 @@ const DEFAULTS = {
   speed: 1,
   transpose: 0,
   countdownSec: 3,
-  hotkeys: { toggle: 'Alt+F9', stop: 'Alt+F10', prev: 'Control+Alt+Left', next: 'Control+Alt+Right' },
+  hotkeys: { toggle: 'Alt+F9', stop: 'Alt+F10', prev: 'Control+Shift+Left', next: 'Control+Shift+Right' },
   favorites: [],
   recent: [],
   loop: false,
@@ -42,9 +42,23 @@ const DEFAULTS = {
   bgDim: 55,
   checkUpdate: true,
   skippedVersion: '',
+  hkMigrated: false,
 };
 
 let hotkeyStatus = { toggle: false, stop: false, prev: false, next: false };
+let hotkeyReasons = { toggle: 'ok', stop: 'ok', prev: 'ok', next: 'ok' };
+
+/* Ctrl+Alt+方向键 会被 Intel 显卡驱动的「旋转屏幕」热键抢走，注册必然失败；
+   系统级保留组合也注册不上，统一前置拦截，别让用户白按。 */
+const RESERVED_HOTKEYS = new Set([
+  'alt+f4', 'alt+tab', 'alt+esc', 'alt+space',
+  'control+alt+delete', 'control+alt+backspace', 'control+shift+escape',
+  'control+escape', 'super+tab', 'super+space', 'super+d', 'super+e',
+  'super+i', 'super+l', 'super+r', 'super+s', 'super+left', 'super+right',
+  'super+up', 'super+down',
+]);
+
+const HOTKEY_LABELS = { toggle: '暂停/继续', stop: '停止', prev: '上一首', next: '下一首' };
 
 function configPath() {
   return path.join(app.getPath('userData'), 'config.json');
@@ -62,12 +76,25 @@ function loadSettings() {
   try {
     const raw = fs.readFileSync(configPath(), 'utf8');
     const parsed = JSON.parse(raw);
-    settings = { ...DEFAULTS, ...parsed, hotkeys: { ...DEFAULTS.hotkeys, ...(parsed.hotkeys || {}) } };
+    // 被旧版写坏过的配置里，缺失/空值的热键回落到默认，别让用户对着空键位发呆
+    const mergedHk = { ...DEFAULTS.hotkeys };
+    for (const [k, v] of Object.entries(parsed.hotkeys || {})) {
+      if (typeof v === 'string' && v.trim()) mergedHk[k] = v.trim();
+    }
+    settings = { ...DEFAULTS, ...parsed, hotkeys: mergedHk };
     if (!Array.isArray(settings.keymap) || settings.keymap.length !== 15) settings.keymap = DEFAULT_SKY_KEYS.slice();
     // v1.4：默认热键简化为 Alt+F9 / Alt+F10，旧配置自动迁移
     const _hk = settings.hotkeys || {};
     if (_hk.toggle === 'Control+Alt+F9') _hk.toggle = 'Alt+F9';
     if (_hk.stop === 'Control+Alt+F10') _hk.stop = 'Alt+F10';
+
+    // v1.10.2：Ctrl+Alt+方向键 与 Intel 显卡「旋转屏幕」热键冲突，一次性迁到 Ctrl+Shift+方向键
+    if (!settings.hkMigrated) {
+      if (_hk.prev === 'Control+Alt+Left') _hk.prev = 'Control+Shift+Left';
+      if (_hk.next === 'Control+Alt+Right') _hk.next = 'Control+Shift+Right';
+      settings.hkMigrated = true;
+      setTimeout(() => { try { saveSettings({}); } catch {} }, 0);
+    }
 
     // 旧版本默认 25ms 太短会导致掉帧时漏音，迁移到 40ms 并写回
     if (settings.pressMs === 25) {
@@ -81,11 +108,23 @@ function loadSettings() {
 }
 
 function saveSettings(patch) {
-  settings = { ...settings, ...patch };
-  if (patch && patch.hotkeys) {
-    settings.hotkeys = { ...settings.hotkeys, ...patch.hotkeys };
+  if (!patch || typeof patch !== 'object') return settings;
+
+  // 嵌套对象必须单独合并：直接 {...settings, ...patch} 会把 hotkeys 整体替换成
+  // patch 里的那一项，其余三项从配置里消失（v1.10.1 及以前的老 bug）
+  const rest = { ...patch };
+  delete rest.hotkeys;
+  settings = { ...settings, ...rest };
+
+  if (patch.hotkeys && typeof patch.hotkeys === 'object') {
+    const next = { ...(settings.hotkeys || {}) };
+    for (const [k, v] of Object.entries(patch.hotkeys)) {
+      if (typeof v === 'string') next[k] = v;
+    }
+    settings.hotkeys = next;
     hotkeyStatus = registerHotkeys();
   }
+
   try {
     fs.writeFileSync(configPath(), JSON.stringify(settings, null, 2), 'utf8');
   } catch (e) {
@@ -127,15 +166,39 @@ function createWindow() {
     } catch {}
 
     // 调试：--shot 启动参数会在渲染完成后截图并退出，用于界面验收
-    if (process.argv.includes('--shot') || process.argv.some((a) => a.startsWith('--demo='))) {
-      const demoArg = process.argv.find((a) => a.startsWith('--demo='));
-      const demo = demoArg ? demoArg.slice('--demo='.length) : null;
+    const shotMode = process.argv.includes('--shot') || process.argv.some((a) => a.startsWith('--demo='));
+    const demoArg = process.argv.find((a) => a.startsWith('--demo='));
+    const demo = demoArg ? demoArg.slice('--demo='.length) : null;
 
+    if (shotMode && demo !== 'splash') {
+      // 截图时跳过开场动画，否则拍到的是黑屏
+      win.webContents
+        .executeJavaScript(
+          "(() => { const s = document.getElementById('splash'); if (s) s.remove(); document.body.classList.remove('is-booting'); document.body.classList.add('is-live'); })()"
+        )
+        .catch(() => {});
+    } else {
+      // 等窗口真正显示后再启动开场动画，避免在后台把 2 秒动画跑完
+      win.webContents
+        .executeJavaScript(
+          "requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.add('is-live')))"
+        )
+        .catch(() => {});
+    }
+
+    if (shotMode) {
       setTimeout(async () => {
         try {
           if (demo) {
             const sample = 'D:\\\\Downloads\\\\SkyAutoMusic\\\\score\\\\score\\\\溯.json';
-            if (demo === 'sheet') {
+            if (demo === 'splash') {
+              // 把动画停在文字刚好清晰、还没开始淡出的位置
+              await new Promise((r) => setTimeout(r, 1300));
+              await win.webContents.executeJavaScript(
+                "document.getAnimations().filter(a => (a.animationName || '').startsWith('splash')).forEach(a => { try { a.pause(); a.currentTime = 1240; } catch (e) {} })"
+              );
+              await new Promise((r) => setTimeout(r, 240));
+            } else if (demo === 'sheet') {
               await win.webContents.executeJavaScript('window.__sky.openSheet()');
               await new Promise((r) => setTimeout(r, 720));
             } else if (demo === 'score') {              await win.webContents.executeJavaScript(
@@ -321,6 +384,122 @@ function createWindow() {
                 "document.querySelector('.sheet-body').scrollTop = 99999"
               );
               await new Promise((r) => setTimeout(r, 320));
+            } else if (demo === 'nav') {
+              // 演奏中切歌：没有光遇时应当只报错、不展开界面、不重来倒计时
+              await win.webContents.executeJavaScript(
+                `window.__sky.openScore(${JSON.stringify(sample.replace(/\\\\/g, '\\'))})`
+              );
+              await new Promise((r) => setTimeout(r, 700));
+              const before = await win.webContents.executeJavaScript(
+                "JSON.stringify({state:window.__sky.S.state,compact:document.body.classList.contains('is-compact')})"
+              );
+              await win.webContents.executeJavaScript("window.__sky.S.state='playing'");
+              const p = win.webContents.executeJavaScript('window.__sky.nav(1)');
+              await new Promise((r) => setTimeout(r, 900));
+              const after = await win.webContents.executeJavaScript(
+                "JSON.stringify({status:document.getElementById('status').textContent,compact:document.body.classList.contains('is-compact'),state:window.__sky.S.state})"
+              );
+              console.log('NAV_BEFORE ' + before);
+              console.log('NAV_AFTER ' + after);
+              await p.catch(() => {});
+            } else if (demo === 'rec') {
+              await win.webContents.executeJavaScript(
+                'window.Recorder.open(window.__sky.S.settings.keymap, 120)'
+              );
+              await new Promise((r) => setTimeout(r, 420));
+              await win.webContents.executeJavaScript(
+                'window.Recorder._hit(0); window.Recorder._hit(4);'
+              );
+              await new Promise((r) => setTimeout(r, 320));
+              await win.webContents.executeJavaScript('window.Recorder._hit(7)');
+              await new Promise((r) => setTimeout(r, 320));
+              await win.webContents.executeJavaScript('window.Recorder._hit(2)');
+              await new Promise((r) => setTimeout(r, 380));
+            } else if (demo === 'rec-done') {
+              await win.webContents.executeJavaScript(
+                'window.Recorder.open(window.__sky.S.settings.keymap, 120)'
+              );
+              await new Promise((r) => setTimeout(r, 380));
+              for (let i = 0; i < 12; i++) {
+                const idx = [0, 2, 4, 7, 9, 11, 13, 14, 11, 7, 4, 2][i];
+                await win.webContents.executeJavaScript('window.Recorder._hit(' + idx + ')');
+                await new Promise((r) => setTimeout(r, 210));
+              }
+              await win.webContents.executeJavaScript("document.getElementById('recName').value='录制测试'");
+              await win.webContents.executeJavaScript("document.getElementById('recDone').click()");
+              await new Promise((r) => setTimeout(r, 900));
+              const recInfo = await win.webContents.executeJavaScript(
+                "JSON.stringify({edOpen: window.ScoreEditor.isOpen(), count: document.querySelectorAll('.ed-note').length})"
+              );
+              console.log('REC_DONE ' + recInfo);
+            } else if (demo === 'hotkey-rec') {
+              await win.webContents.executeJavaScript('window.__sky.openSheet()');
+              await new Promise((r) => setTimeout(r, 520));
+              await win.webContents.executeJavaScript(
+                "document.querySelector('.sheet-body').scrollTop = 99999"
+              );
+              await new Promise((r) => setTimeout(r, 300));
+              await win.webContents.executeJavaScript("document.getElementById('hkStop').click()");
+              await new Promise((r) => setTimeout(r, 500));
+              await win.webContents.executeJavaScript(
+                "document.dispatchEvent(new KeyboardEvent('keydown',{key:'F8',altKey:true,bubbles:true,cancelable:true}))"
+              );
+              await new Promise((r) => setTimeout(r, 900));
+              const st = await win.webContents.executeJavaScript(
+                "JSON.stringify({t:document.getElementById('hkStop').textContent,cls:document.getElementById('hkStop').className,hint:document.getElementById('hkHint').textContent,cfg:0})"
+              );
+              console.log('HOTKEY_REC ' + st);
+            } else if (demo === 'hotkey-guard') {
+              await win.webContents.executeJavaScript('window.__sky.openSheet()');
+              await new Promise((r) => setTimeout(r, 520));
+              await win.webContents.executeJavaScript(
+                "document.querySelector('.sheet-body').scrollTop = 99999"
+              );
+              await new Promise((r) => setTimeout(r, 280));
+              const fire = (obj) =>
+                `document.dispatchEvent(new KeyboardEvent('keydown',${JSON.stringify({
+                  bubbles: true,
+                  cancelable: true,
+                  ...obj,
+                })}))`;
+
+              // 1) 与「下一首」重复：应被拦下且不落字
+              await win.webContents.executeJavaScript("document.getElementById('hkPrev').click()");
+              await new Promise((r) => setTimeout(r, 380));
+              await win.webContents.executeJavaScript(fire({ key: 'ArrowRight', ctrlKey: true, shiftKey: true }));
+              await new Promise((r) => setTimeout(r, 600));
+              console.log(
+                'GUARD_DUP ' +
+                  (await win.webContents.executeJavaScript(
+                    "JSON.stringify({hint:document.getElementById('hkHint').textContent,t:document.getElementById('hkPrev').textContent,rec:document.getElementById('hkPrev').className.includes('is-rec')})"
+                  ))
+              );
+
+              // 2) 已被其他程序占用的 Alt+F10：先让 stop 让位，避免命中「重复」分支
+              await win.webContents.executeJavaScript(
+                "window.sky.settings.set({hotkeys:{stop:'Alt+F11'}})"
+              );
+              await new Promise((r) => setTimeout(r, 320));
+              await win.webContents.executeJavaScript("document.getElementById('hkToggle').click()");
+              await new Promise((r) => setTimeout(r, 500));
+              await win.webContents.executeJavaScript(fire({ key: 'F10', altKey: true }));
+              await new Promise((r) => setTimeout(r, 800));
+              console.log(
+                'GUARD_OCC ' +
+                  (await win.webContents.executeJavaScript(
+                    "JSON.stringify({hint:document.getElementById('hkHint').textContent,t:document.getElementById('hkToggle').textContent,rec:document.getElementById('hkToggle').className.includes('is-rec')})"
+                  ))
+              );
+
+              // 3) Esc 取消应恢复原值
+              await win.webContents.executeJavaScript(fire({ key: 'Escape' }));
+              await new Promise((r) => setTimeout(r, 700));
+              console.log(
+                'GUARD_ESC ' +
+                  (await win.webContents.executeJavaScript(
+                    "JSON.stringify({t:document.getElementById('hkToggle').textContent,rec:document.getElementById('hkToggle').className.includes('is-rec')})"
+                  ))
+              );
             } else if (demo === 'update') {
               const info = await updater.check();
               console.log('UPDATE ' + JSON.stringify(info));
@@ -640,6 +819,20 @@ function registerIpc() {
     }
   });
 
+  // 只把光遇切到前台，不改播放状态；切歌前用，避免残留按键打到本程序
+  ipcMain.handle('game:focus', () => {
+    try {
+      const g = win32x.findGameWindow();
+      if (!g) return { ok: false, error: '没有找到光遇窗口，请先启动游戏' };
+      let ok = win32x.focusWindow(g.hwnd);
+      if (!ok) ok = win32x.focusWindow(g.hwnd);
+      if (!ok) return { ok: false, error: '无法把光遇切到前台，请手动点一下游戏窗口' };
+      return { ok: true, hwnd: Number(g.hwnd) };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  });
+
   ipcMain.handle('player:pause', () => {
     if (ctrlBuf) Atomics.store(new Int32Array(ctrlBuf), 0, CTRL_PAUSE);
     return true;
@@ -766,6 +959,39 @@ function registerIpc() {
     return { ok: true };
   });
 
+  /* 录制热键时必须先注销全局热键，否则按键被系统层吞掉，页面永远收不到 keydown */
+  ipcMain.handle('hotkeys:suspend', () => {
+    globalShortcut.unregisterAll();
+    return { ok: true };
+  });
+
+  ipcMain.handle('hotkeys:resume', () => {
+    hotkeyStatus = registerHotkeys();
+    return { ok: true, status: hotkeyStatus, reasons: hotkeyReasons };
+  });
+
+  ipcMain.handle('hotkeys:probe', (_e, acc) => {
+    if (typeof acc !== 'string' || !acc.trim()) return { ok: false, reason: 'invalid' };
+    const raw = acc.trim();
+    const low = raw.toLowerCase();
+    if (RESERVED_HOTKEYS.has(low)) return { ok: false, reason: 'reserved' };
+
+    // 已经属于本程序的组合，视为可用（等同自己）
+    const own = Object.entries(settings.hotkeys || {}).find(
+      ([, v]) => typeof v === 'string' && v.trim().toLowerCase() === low
+    );
+    if (own) return { ok: true, reason: 'self', owner: own[0] };
+
+    let ok = false;
+    try {
+      ok = !!globalShortcut.register(raw, () => {});
+      if (ok) globalShortcut.unregister(raw);
+    } catch {
+      ok = false;
+    }
+    return { ok, reason: ok ? 'ok' : 'occupied' };
+  });
+
   ipcMain.handle('app:info', () => ({
     version: app.getVersion(),
     electron: process.versions.electron,
@@ -776,6 +1002,7 @@ function registerIpc() {
     defaultKeys: DEFAULT_SKY_KEYS,
     altKeys: ALT_SKY_KEYS,
     hotkeyStatus,
+    hotkeyReasons,
     hotkeys: settings.hotkeys,
   }));
 }
@@ -793,43 +1020,80 @@ function isAdmin() {
   return adminCache;
 }
 
+function hotkeyHandlers() {
+  return {
+    toggle: () => {
+      if (!ctrlBuf) return;
+      const arr = new Int32Array(ctrlBuf);
+      const mode = Atomics.load(arr, 0);
+      if (mode === CTRL_PAUSE) {
+        Atomics.store(arr, 0, CTRL_RUN);
+        Atomics.notify(arr, 0);
+        win?.webContents.send('player:event', { type: 'resumed' });
+      } else if (mode === CTRL_RUN) {
+        Atomics.store(arr, 0, CTRL_PAUSE);
+        win?.webContents.send('player:event', { type: 'paused' });
+      }
+    },
+    stop: () => {
+      if (ctrlBuf) {
+        Atomics.store(new Int32Array(ctrlBuf), 0, CTRL_STOP);
+        Atomics.notify(new Int32Array(ctrlBuf), 0);
+      }
+    },
+    prev: () => {
+      win?.webContents.send('player:event', { type: 'nav', dir: -1 });
+    },
+    next: () => {
+      win?.webContents.send('player:event', { type: 'nav', dir: 1 });
+    },
+  };
+}
+
+/* 重新注册全部全局热键。返回布尔表给 UI，同时把失败原因记到 hotkeyReasons：
+   empty / reserved / duplicate:<key> / invalid / occupied */
 function registerHotkeys() {
   globalShortcut.unregisterAll();
-  const { toggle, stop, prev, next } = settings.hotkeys || {};
-  const okToggle = toggle
-    ? globalShortcut.register(toggle, () => {
-        if (!ctrlBuf) return;
-        const arr = new Int32Array(ctrlBuf);
-        const mode = Atomics.load(arr, 0);
-        if (mode === CTRL_PAUSE) {
-          Atomics.store(arr, 0, CTRL_RUN);
-          Atomics.notify(arr, 0);
-          win?.webContents.send('player:event', { type: 'resumed' });
-        } else if (mode === CTRL_RUN) {
-          Atomics.store(arr, 0, CTRL_PAUSE);
-          win?.webContents.send('player:event', { type: 'paused' });
-        }
-      })
-    : false;
-  const okStop = stop
-    ? globalShortcut.register(stop, () => {
-        if (ctrlBuf) {
-          Atomics.store(new Int32Array(ctrlBuf), 0, CTRL_STOP);
-          Atomics.notify(new Int32Array(ctrlBuf), 0);
-        }
-      })
-    : false;
-  const okPrev = prev
-    ? globalShortcut.register(prev, () => {
-        win?.webContents.send('player:event', { type: 'nav', dir: -1 });
-      })
-    : false;
-  const okNext = next
-    ? globalShortcut.register(next, () => {
-        win?.webContents.send('player:event', { type: 'nav', dir: 1 });
-      })
-    : false;
-  return { toggle: !!okToggle, stop: !!okStop, prev: !!okPrev, next: !!okNext };
+  const hk = settings.hotkeys || {};
+  const handlers = hotkeyHandlers();
+  const status = {};
+  const reasons = {};
+  const seen = new Map();
+
+  for (const key of Object.keys(handlers)) {
+    const raw = typeof hk[key] === 'string' ? hk[key].trim() : '';
+    if (!raw) {
+      status[key] = false;
+      reasons[key] = 'empty';
+      continue;
+    }
+    const low = raw.toLowerCase();
+    if (RESERVED_HOTKEYS.has(low)) {
+      status[key] = false;
+      reasons[key] = 'reserved';
+      continue;
+    }
+    if (seen.has(low)) {
+      status[key] = false;
+      reasons[key] = 'duplicate:' + seen.get(low);
+      continue;
+    }
+    let ok = false;
+    try {
+      ok = !!globalShortcut.register(raw, handlers[key]);
+    } catch {
+      status[key] = false;
+      reasons[key] = 'invalid';
+      continue;
+    }
+    status[key] = ok;
+    reasons[key] = ok ? 'ok' : 'occupied';
+    if (ok) seen.set(low, key);
+  }
+
+  hotkeyStatus = status;
+  hotkeyReasons = reasons;
+  return status;
 }
 
 /* ---------------- 启动：光遇一般是管理员权限，本程序必须是同级才能注入 ---------------- */

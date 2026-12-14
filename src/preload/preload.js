@@ -31,8 +31,14 @@ contextBridge.exposeInMainWorld('sky', {
   keymap: {
     probe: (key) => ipcRenderer.invoke('keymap:probe', key),
   },
+  hotkeys: {
+    suspend: () => ipcRenderer.invoke('hotkeys:suspend'),
+    resume: () => ipcRenderer.invoke('hotkeys:resume'),
+    probe: (acc) => ipcRenderer.invoke('hotkeys:probe', acc),
+  },
   game: {
     status: () => ipcRenderer.invoke('game:status'),
+    focus: () => ipcRenderer.invoke('game:focus'),
   },
   window: {
     minimize: () => ipcRenderer.invoke('window:minimize'),
