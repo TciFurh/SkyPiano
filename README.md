@@ -15,18 +15,19 @@
 - **外观** — 自定义背景图、毛玻璃模糊与遮罩可调
 - **悬浮条** — 演奏时缩成小条贴在右下角，游戏里也能暂停、切歌
 - **自动更新检查** — 启动时查询两个平台的最新版本，只提示不强制
+- **公告** — 启动动画结束后拉取仓库里的 `notice.json`，有新公告就弹一次；可点「不再提醒」跳过同一条
 
 ## 下载
 
 | 版本 | 说明 | Gitee | GitHub |
 | --- | --- | --- | --- |
-| v1.12.0 安装版 | 95 MB，装到 `Program Files`，带卸载 | [下载][g-setup] | [下载][h-setup] |
-| v1.12.0 免安装 | 86 MB，解压即用 | [下载][g-port] | [下载][h-port] |
+| v1.13.0 安装版 | 95 MB，装到 `Program Files`，带卸载 | [下载][g-setup] | [下载][h-setup] |
+| v1.13.0 免安装 | 86 MB，解压即用 | [下载][g-port] | [下载][h-port] |
 
-[g-setup]: https://gitee.com/Tloml-Starry/SkyPiano/releases/download/v1.12.0/SkyPiano-Setup-1.12.0.exe
-[h-setup]: https://github.com/TciFurh/SkyPiano/releases/download/v1.12.0/SkyPiano-Setup-1.12.0.exe
-[g-port]: https://gitee.com/Tloml-Starry/SkyPiano/releases/download/v1.12.0/SkyPiano-v1.12.0-win32-x64.7z
-[h-port]: https://github.com/TciFurh/SkyPiano/releases/download/v1.12.0/SkyPiano-v1.12.0-win32-x64.7z
+[g-setup]: https://gitee.com/Tloml-Starry/SkyPiano/releases/download/v1.13.0/SkyPiano-Setup-1.13.0.exe
+[h-setup]: https://github.com/TciFurh/SkyPiano/releases/download/v1.13.0/SkyPiano-Setup-1.13.0.exe
+[g-port]: https://gitee.com/Tloml-Starry/SkyPiano/releases/download/v1.13.0/SkyPiano-v1.13.0-win32-x64.7z
+[h-port]: https://github.com/TciFurh/SkyPiano/releases/download/v1.13.0/SkyPiano-v1.13.0-win32-x64.7z
 
 免安装版需要 7-Zip 或 Bandizip 解压。历史版本在 [Gitee Releases](https://gitee.com/Tloml-Starry/SkyPiano/releases) / [GitHub Releases](https://github.com/TciFurh/SkyPiano/releases)。
 
