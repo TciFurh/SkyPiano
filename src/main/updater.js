@@ -94,6 +94,26 @@ function cleanNotes(body) {
 
 async function check() {
   const current = app.getVersion();
+
+  // 先看仓库里的源码清单：提交即生效，不必等发版
+  const manifest = await fetchManifest().catch(() => null);
+  if (manifest && cmpVer(manifest.version, current) > 0) {
+    return {
+      ok: true,
+      current,
+      latest: manifest.version,
+      tag: 'v' + manifest.version,
+      hasUpdate: true,
+      notes: manifest.notes || '',
+      url: 'https://gitee.com/Tloml-Starry/SkyPiano',
+      source: 'source',
+      sourceLabel: '源码',
+      mode: 'source',
+      sources: ['source'],
+      checkedAt: Date.now()
+    };
+  }
+
   const settled = await Promise.all(
     REPOS.map(async (r) => {
       try {
@@ -145,7 +165,7 @@ async function check() {
   };
 }
 
-module.exports = { check, checkNotice, cmpVer, parseVer };
+module.exports = { check, checkNotice, cmpVer, parseVer, fetchManifest, applySource };
 
 /**
  * 拉取公告：仓库根目录的 notice.json，两个平台都试，取 id 较新的一个。
@@ -199,4 +219,178 @@ async function checkNotice() {
   // id 形如 2026-12-15-01，直接按字符串比较足够
   list.sort((a, b) => String(b.id).localeCompare(String(a.id)));
   return list[0];
+}
+
+/* ───────────── 源码热更新 ─────────────
+ * 不发安装包：仓库根放一份 update.json 清单，客户端按清单把 src/ 与 package.json
+ * 逐文件拉下来覆盖，重启即生效。改一行代码提交到 main，用户下次启动就能收到。
+ */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+// 三个下载来源，按可用性依次回退
+const MIRRORS = [
+  { id: 'github', raw: 'https://raw.githubusercontent.com/TciFurh/SkyPiano/main/' },
+  { id: 'jsdelivr', raw: 'https://cdn.jsdelivr.net/gh/TciFurh/SkyPiano@main/' },
+  { id: 'gitee', raw: 'https://gitee.com/Tloml-Starry/SkyPiano/raw/main/' }
+];
+
+const MANIFEST_URLS = [
+  { id: 'github', kind: 'raw', url: MIRRORS[0].raw + 'update.json' },
+  { id: 'jsdelivr', kind: 'raw', url: MIRRORS[1].raw + 'update.json' },
+  { id: 'gitee', kind: 'gitee-api', url: 'https://gitee.com/api/v5/repos/Tloml-Starry/SkyPiano/contents/update.json?ref=main' }
+];
+
+function getBuffer(url, timeout = 20000, depth = 0) {
+  return new Promise((resolve, reject) => {
+    if (depth > 5) return reject(new Error('too many redirects'));
+    const req = https.get(url, { headers: { 'User-Agent': UA }, timeout }, (res) => {
+      const code = res.statusCode || 0;
+      if (code >= 300 && code < 400 && res.headers.location) {
+        res.resume();
+        return resolve(getBuffer(new URL(res.headers.location, url).toString(), timeout, depth + 1));
+      }
+      if (code !== 200) {
+        res.resume();
+        return reject(new Error('HTTP ' + code));
+      }
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve(Buffer.concat(chunks)));
+    });
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', reject);
+  });
+}
+
+// 只允许动 src/ 与 package.json，防止清单被篡改成写任意路径
+function safeRel(p) {
+  const s = String(p || '')
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '');
+  if (!s || s.includes('..')) return null;
+  if (s !== 'package.json' && !s.startsWith('src/')) return null;
+  if (!/\.(js|json|html|css)$/i.test(s)) return null;
+  return s;
+}
+
+async function fetchManifest() {
+  const got = await Promise.all(
+    MANIFEST_URLS.map(async (src) => {
+      try {
+        const d = await getJson(src.url, 7000);
+        const m =
+          src.kind === 'gitee-api'
+            ? JSON.parse(Buffer.from(String((d && d.content) || ''), 'base64').toString('utf8'))
+            : d;
+        if (!m || !m.version || !Array.isArray(m.files)) return null;
+        const files = m.files
+          .map((f) => ({
+            path: safeRel(f && f.path),
+            size: Number(f && f.size) || 0,
+            sha1: String((f && f.sha1) || '')
+          }))
+          .filter((f) => f.path);
+        if (!files.length) return null;
+        return {
+          source: src.id,
+          version: String(m.version).replace(/^v/i, ''),
+          notes: cleanNotes(m.notes || ''),
+          files
+        };
+      } catch (_) {
+        return null;
+      }
+    })
+  );
+  const ok = got.filter(Boolean);
+  if (!ok.length) return null;
+  ok.sort((a, b) => cmpVer(b.version, a.version));
+  return ok[0];
+}
+
+async function fetchFirst(rel, size) {
+  let last = null;
+  for (const m of MIRRORS) {
+    for (let i = 0; i < 2; i += 1) {
+      try {
+        const buf = await getBuffer(m.raw + rel, 20000);
+        if (!buf.length) throw new Error('空文件');
+        if (size && buf.length !== size) throw new Error(`大小不符 ${buf.length}/${size}`);
+        return buf;
+      } catch (e) {
+        last = e;
+      }
+    }
+  }
+  throw new Error(`下载失败 ${rel} · ${(last && last.message) || '未知错误'}`);
+}
+
+/**
+ * 下载整份清单到临时目录，全部就绪后再一次性覆盖本地文件。
+ * 覆盖过程任何一步出错都会用备份还原，避免留下半新半旧的状态。
+ */
+async function applySource(manifest, onProgress) {
+  if (!app.isPackaged) return { ok: false, error: '开发模式不执行覆盖更新' };
+  const root = app.getAppPath();
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const tmp = path.join(os.tmpdir(), 'skypiano-update-' + stamp);
+  const backup = path.join(tmp, '_backup');
+  const total = manifest.files.length;
+  const report = (phase, done, file) => {
+    try {
+      onProgress && onProgress({ phase, done, total, file });
+    } catch (_) {
+      /* 推送失败不影响更新 */
+    }
+  };
+
+  let done = 0;
+  for (const f of manifest.files) {
+    const buf = await fetchFirst(f.path, f.size);
+    const dst = path.join(tmp, f.path.split('/').join(path.sep));
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.writeFileSync(dst, buf);
+    done += 1;
+    report('download', done, f.path);
+  }
+
+  const touched = [];
+  try {
+    for (const f of manifest.files) {
+      const rel = f.path.split('/').join(path.sep);
+      const dst = path.join(root, rel);
+      if (fs.existsSync(dst)) {
+        const bak = path.join(backup, rel);
+        fs.mkdirSync(path.dirname(bak), { recursive: true });
+        fs.copyFileSync(dst, bak);
+      }
+      touched.push(rel);
+      const src = path.join(tmp, rel);
+      const part = dst + '.part';
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.writeFileSync(part, fs.readFileSync(src));
+      fs.renameSync(part, dst);
+      report('write', touched.length, f.path);
+    }
+  } catch (e) {
+    for (const rel of touched) {
+      const bak = path.join(backup, rel);
+      const dst = path.join(root, rel);
+      try {
+        if (fs.existsSync(bak)) fs.copyFileSync(bak, dst);
+      } catch (_) {
+        /* 尽力还原 */
+      }
+    }
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  } catch (_) {
+    /* 临时目录留着自己会被清 */
+  }
+  return { ok: true, root, files: total, version: manifest.version };
 }

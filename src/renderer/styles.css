@@ -1577,6 +1577,16 @@ body.is-compact .compact-bar::before {
 }
 .ut-actions { display: flex; gap: 6px; justify-content: flex-end; }
 .ut-actions .mini-btn { height: 26px; padding: 0 11px; }
+.ut-actions .ut-page { margin-right: auto; color: var(--c-label-3); }
+.ut-actions .ut-page:hover { color: var(--c-label); }
+.mini-btn.is-primary {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: transparent;
+  color: #0a0b0d;
+  font-weight: 600;
+}
+.mini-btn.is-primary:hover { background: #fff; }
+.mini-btn.is-primary:disabled { opacity: 0.6; cursor: default; }
 .ut-body::-webkit-scrollbar { width: 4px; }
 .ut-body::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); border-radius: 2px; }
 

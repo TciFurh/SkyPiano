@@ -23,3 +23,6 @@ desktop.ini
 
 # 本地发布打包
 release/
+
+# 宣传片录制素材（体积大，不进仓库）
+film/
