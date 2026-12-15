@@ -310,14 +310,24 @@ async function fetchManifest() {
   return ok[0];
 }
 
-async function fetchFirst(rel, size) {
+// 仓库里是 LF，Windows 本地是 CRLF，比对和落盘前统一成 LF
+function toLF(buf) {
+  return Buffer.from(buf.toString('utf8').replace(/\r\n/g, '\n'), 'utf8');
+}
+
+async function fetchFirst(rel, size, sha1) {
   let last = null;
   for (const m of MIRRORS) {
     for (let i = 0; i < 2; i += 1) {
       try {
-        const buf = await getBuffer(m.raw + rel, 20000);
-        if (!buf.length) throw new Error('空文件');
+        const raw = await getBuffer(m.raw + rel, 20000);
+        if (!raw.length) throw new Error('空文件');
+        const buf = toLF(raw);
         if (size && buf.length !== size) throw new Error(`大小不符 ${buf.length}/${size}`);
+        if (sha1) {
+          const got = require('crypto').createHash('sha1').update(buf).digest('hex');
+          if (got !== sha1) throw new Error('内容校验失败');
+        }
         return buf;
       } catch (e) {
         last = e;
@@ -331,9 +341,10 @@ async function fetchFirst(rel, size) {
  * 下载整份清单到临时目录，全部就绪后再一次性覆盖本地文件。
  * 覆盖过程任何一步出错都会用备份还原，避免留下半新半旧的状态。
  */
-async function applySource(manifest, onProgress) {
-  if (!app.isPackaged) return { ok: false, error: '开发模式不执行覆盖更新' };
-  const root = app.getAppPath();
+async function applySource(manifest, onProgress, opts) {
+  const forcedRoot = opts && opts.root;
+  if (!forcedRoot && !app.isPackaged) return { ok: false, error: '开发模式不执行覆盖更新' };
+  const root = forcedRoot || app.getAppPath();
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const tmp = path.join(os.tmpdir(), 'skypiano-update-' + stamp);
   const backup = path.join(tmp, '_backup');
@@ -348,7 +359,7 @@ async function applySource(manifest, onProgress) {
 
   let done = 0;
   for (const f of manifest.files) {
-    const buf = await fetchFirst(f.path, f.size);
+    const buf = await fetchFirst(f.path, f.size, f.sha1);
     const dst = path.join(tmp, f.path.split('/').join(path.sep));
     fs.mkdirSync(path.dirname(dst), { recursive: true });
     fs.writeFileSync(dst, buf);
