@@ -297,6 +297,7 @@ async function fetchManifest() {
           source: src.id,
           version: String(m.version).replace(/^v/i, ''),
           notes: cleanNotes(m.notes || ''),
+          updatedAt: Date.parse(m.updatedAt || '') || 0,
           files
         };
       } catch (_) {
@@ -306,7 +307,11 @@ async function fetchManifest() {
   );
   const ok = got.filter(Boolean);
   if (!ok.length) return null;
-  ok.sort((a, b) => cmpVer(b.version, a.version));
+  // 版本相同但内容不同时以 updatedAt 更新的为准，避开 CDN 缓存导致的旧清单
+  ok.sort((a, b) => {
+    const d = cmpVer(b.version, a.version);
+    return d !== 0 ? d : (b.updatedAt || 0) - (a.updatedAt || 0);
+  });
   return ok[0];
 }
 
