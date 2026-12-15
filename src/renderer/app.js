@@ -95,6 +95,7 @@
     utBody: $('utBody'),
     utGo: $('utGo'),
     utSkip: $('utSkip'),
+    utPage: $('utPage'),
     utClose: $('utClose'),
     swUpdate: $('swUpdate'),
     btnCheckUpdate: $('btnCheckUpdate'),
@@ -1002,12 +1003,60 @@
   function showUpdateToast(info) {
     if (!el.updateToast) return;
     el.utTitle.textContent = `新版本 ${info.latest} 可用`;
-    const parts = [`当前 v${info.current} · 来自 ${info.sourceLabel || 'Gitee'}`];
+    const parts = [
+      `当前 v${info.current} · ${
+        info.mode === 'source' ? '源码更新，直接覆盖本地文件' : '来自 ' + (info.sourceLabel || 'Gitee')
+      }`
+    ];
     const notes = squashNotes(info.notes);
     if (notes) parts.push(notes);
     el.utBody.textContent = parts.join('\n\n');
     el.utBody.scrollTop = 0;
+    if (el.utGo) {
+      el.utGo.disabled = false;
+      el.utGo.textContent = '立即更新';
+    }
     el.updateToast.classList.remove('is-hidden');
+  }
+
+  let updating = false;
+
+  function setUpdateProgress(p) {
+    if (!el.utBody || !p) return;
+    const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
+    const label = p.phase === 'download' ? '下载' : '写入';
+    el.utBody.textContent = `${label} ${p.done}/${p.total} · ${pct}%\n${p.file || ''}`;
+  }
+
+  async function applyUpdate() {
+    if (updating) return;
+    updating = true;
+    if (el.utGo) {
+      el.utGo.disabled = true;
+      el.utGo.textContent = '更新中…';
+    }
+    if (el.utBody) el.utBody.textContent = '正在读取更新清单…';
+    let r;
+    try {
+      r = await sky.update.apply();
+    } catch (e) {
+      r = { ok: false, error: String((e && e.message) || e) };
+    }
+    if (!r || !r.ok) {
+      updating = false;
+      if (el.utGo) {
+        el.utGo.disabled = false;
+        el.utGo.textContent = '重试';
+      }
+      if (el.utBody) el.utBody.textContent = `更新失败：${(r && r.error) || '未知错误'}`;
+      setStatus('更新失败', 'error');
+      return;
+    }
+    if (el.utBody) el.utBody.textContent = `已更新到 v${r.version}，共 ${r.files} 个文件\n正在重启…`;
+    if (el.utGo) el.utGo.textContent = '重启中…';
+    setTimeout(() => {
+      sky.update.restart().catch(() => {});
+    }, 800);
   }
 
   async function checkUpdate(manual) {
@@ -1059,6 +1108,8 @@
     S.skipped = String((S.settings && S.settings.skippedVersion) || '');
     if (el.swUpdate) setSwitch(el.swUpdate, S.updateOn);
 
+    if (sky.update.onProgress) sky.update.onProgress(setUpdateProgress);
+
     sky.app
       .info()
       .then((inf) => {
@@ -1075,10 +1126,11 @@
   }
 
   function bindUpdate() {
-    if (el.utGo) {
-      el.utGo.addEventListener('click', () => {
-        const url = S.updateInfo && S.updateInfo.url;
-        if (url) sky.app.openUrl(url);
+    if (el.utGo) el.utGo.addEventListener('click', () => applyUpdate());
+    if (el.utPage) {
+      el.utPage.addEventListener('click', () => {
+        const url = (S.updateInfo && S.updateInfo.url) || 'https://gitee.com/Tloml-Starry/SkyPiano';
+        sky.app.openUrl(url);
       });
     }
     if (el.utSkip) {

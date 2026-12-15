@@ -1,0 +1,92 @@
+{
+  "version": "1.14.0",
+  "updatedAt": "2026-12-15T00:44:40.094Z",
+  "notes": "### 新增\n\n- **源码更新**：发现新版本后不再跳发布页下载安装包，程序直接把仓库里的 `src/` 与 `package.json` 逐文件拉下来覆盖本地，完成后自动重启生效。仓库根目录的 `update.json` 是更新清单（版本号 + 每个文件的大小与 sha1），提交即生效，不必等发版。\n- 下载走三个镜像依次回退：GitHub raw → jsDelivr → Gitee raw。全部文件先落到临时目录并逐个校验大小，全部就绪后才动本地文件；覆盖时先备份，中途出错自动回滚，不会留下半新半旧的状态。\n- 更新提示里实时显示「下载 3/17 · 42%」这样的进度，失败可点「重试」；原「查看更新」拆成「发布页」，需要手动下载时仍可打开。\n\n### 调整\n\n- 版本检查改为优先读 `update.json`：只要清单里的版本比本地新就提示，兜底才去看两边的 Release。",
+  "files": [
+    {
+      "path": "package.json",
+      "size": 619,
+      "sha1": "525277011096d7807a91d3f2749741cd1fbdd50a"
+    },
+    {
+      "path": "src/main/film.js",
+      "size": 11990,
+      "sha1": "2ccad14804880d4792f1cdd4a87efd83f782a37e"
+    },
+    {
+      "path": "src/main/input.js",
+      "size": 2551,
+      "sha1": "a9c7a4428d1cb085cc9a34e6ed0e812f51daf817"
+    },
+    {
+      "path": "src/main/main.js",
+      "size": 50916,
+      "sha1": "c3eeaa8706a44fa32f29fceda22c483c79aadfa2"
+    },
+    {
+      "path": "src/main/parser.js",
+      "size": 5447,
+      "sha1": "9336d50acfd5ffbb8f7044f1181eabc9b1ca71f7"
+    },
+    {
+      "path": "src/main/player-worker.js",
+      "size": 6476,
+      "sha1": "b9b514ed268da1b6a1f974caa3c6ebf231e26f12"
+    },
+    {
+      "path": "src/main/scancode.js",
+      "size": 1802,
+      "sha1": "a7054a3f71714eec51192fc80a7414b96f4d761b"
+    },
+    {
+      "path": "src/main/updater.js",
+      "size": 12407,
+      "sha1": "576deb270229166b773f5420d89bc1e5fe51de1e"
+    },
+    {
+      "path": "src/main/win32.js",
+      "size": 7210,
+      "sha1": "2108240a2f78a1d22b51e6a67855b696cab78f99"
+    },
+    {
+      "path": "src/preload/preload.js",
+      "size": 2524,
+      "sha1": "7d916aeea425b4092c8a52166ac6ddcb2b172e68"
+    },
+    {
+      "path": "src/renderer/app.js",
+      "size": 61980,
+      "sha1": "70909786d775a4502fbe3315667470ba325aa6b5"
+    },
+    {
+      "path": "src/renderer/editor.js",
+      "size": 30204,
+      "sha1": "a3d0bae72643941aec88bfa826e258229b70754e"
+    },
+    {
+      "path": "src/renderer/index.html",
+      "size": 18097,
+      "sha1": "0b4aa529141b0ce40b12b4415d44ed268dff1755"
+    },
+    {
+      "path": "src/renderer/practice.js",
+      "size": 18794,
+      "sha1": "4df2eea299d360b7b3acad463150d384b9357570"
+    },
+    {
+      "path": "src/renderer/recorder.js",
+      "size": 6908,
+      "sha1": "8c409a498d13b5444fb612a75c311406c844fca5"
+    },
+    {
+      "path": "src/renderer/styles.css",
+      "size": 62052,
+      "sha1": "2ebe94df35abcc4969abee8ccba5ca173386455a"
+    },
+    {
+      "path": "src/renderer/synth.js",
+      "size": 2993,
+      "sha1": "513886377c81ee12758f2f5f508f0b10acf848d7"
+    }
+  ]
+}

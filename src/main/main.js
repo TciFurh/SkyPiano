@@ -9,6 +9,7 @@ const { DEFAULT_SKY_KEYS, ALT_SKY_KEYS, scancodeOf } = require('./scancode');
 const input = require('./input');
 const win32x = require('./win32');
 const updater = require('./updater');
+const film = require('./film');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -136,10 +137,12 @@ function saveSettings(patch) {
 }
 
 function createWindow() {
+  const filmArg = process.argv.find((a) => a.startsWith('--film='));
+  const filmScene = filmArg ? filmArg.slice('--film='.length) : null;
   // 按实际可用工作区定窗口大小，避开高 DPI 下超出屏幕
   const work = screen.getPrimaryDisplay().workAreaSize;
-  const winW = Math.max(900, Math.min(1120, work.width - 80));
-  const winH = Math.max(540, Math.min(760, work.height - 60));
+  const winW = filmScene ? 1600 : Math.max(900, Math.min(1120, work.width - 80));
+  const winH = filmScene ? 900 : Math.max(540, Math.min(760, work.height - 60));
 
   win = new BrowserWindow({
     width: winW,
@@ -166,6 +169,18 @@ function createWindow() {
     try {
       win.setBackgroundMaterial('none');
     } catch {}
+
+    // 宣传片录制：--film=<scene>，逐帧抓图后由 ffmpeg 合成
+    if (filmScene) {
+      const sample = 'D:\\Downloads\\SkyAutoMusic\\score\\score\\溯.json';
+      setTimeout(() => {
+        film.run(win, filmScene, sample, app).catch((e) => {
+          console.log('FILM_FATAL ' + String(e && e.message));
+          app.quit();
+        });
+      }, 150);
+      return;
+    }
 
     // 调试：--shot 启动参数会在渲染完成后截图并退出，用于界面验收
     const shotMode = process.argv.includes('--shot') || process.argv.some((a) => a.startsWith('--demo='));
@@ -975,6 +990,41 @@ function registerIpc() {
   ipcMain.handle('update:check', () => updater.check());
   ipcMain.handle('notice:check', () => updater.checkNotice());
 
+  /* 源码覆盖更新：拉仓库里的 src/ 与 package.json，写盘后重启生效 */
+  ipcMain.handle('update:apply', async () => {
+    if (!app.isPackaged) return { ok: false, error: '开发模式不执行覆盖更新' };
+    let manifest = null;
+    try {
+      manifest = await updater.fetchManifest();
+    } catch (e) {
+      return { ok: false, error: String((e && e.message) || e) };
+    }
+    if (!manifest) return { ok: false, error: '无法获取更新清单，请检查网络' };
+    if (updater.cmpVer(manifest.version, app.getVersion()) <= 0) {
+      return { ok: false, error: '当前已是最新版本' };
+    }
+    try {
+      const r = await updater.applySource(manifest, (p) => {
+        try {
+          if (win && !win.isDestroyed()) win.webContents.send('update:progress', p);
+        } catch (_) {
+          /* 窗口没了就不推 */
+        }
+      });
+      return r;
+    } catch (e) {
+      return { ok: false, error: String((e && e.message) || e) };
+    }
+  });
+
+  ipcMain.handle('update:restart', () => {
+    setTimeout(() => {
+      app.relaunch();
+      app.exit(0);
+    }, 120);
+    return { ok: true };
+  });
+
   ipcMain.handle('app:open-url', (_e, url) => {
     if (typeof url !== 'string' || !/^https:\/\//i.test(url)) return { ok: false };
     shell.openExternal(url);
@@ -1137,7 +1187,7 @@ function relaunchAsAdmin() {
 const skipElevate =
   process.argv.includes('--no-elevate') ||
   process.argv.includes('--shot') ||
-  process.argv.some((a) => a.startsWith('--demo='));
+  process.argv.some((a) => a.startsWith('--demo=') || a.startsWith('--film='));
 
 function bootstrap() {
   loadSettings();
@@ -1153,7 +1203,9 @@ function bootstrap() {
 }
 
 const ELEVATED = process.argv.includes('--elevated');
-const SHOT_MODE = process.argv.includes('--shot') || process.argv.some((a) => a.startsWith('--demo='));
+const SHOT_MODE =
+  process.argv.includes('--shot') ||
+  process.argv.some((a) => a.startsWith('--demo=') || a.startsWith('--film='));
 
 if (!ELEVATED && !SHOT_MODE && !app.requestSingleInstanceLock()) {
   app.quit();

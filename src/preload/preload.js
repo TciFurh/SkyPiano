@@ -57,6 +57,11 @@ contextBridge.exposeInMainWorld('sky', {
   },
   update: {
     check: () => ipcRenderer.invoke('update:check'),
+    apply: () => ipcRenderer.invoke('update:apply'),
+    restart: () => ipcRenderer.invoke('update:restart'),
+    onProgress: (cb) => {
+      ipcRenderer.on('update:progress', (_e, p) => cb(p));
+    },
   },
   notice: {
     check: () => ipcRenderer.invoke('notice:check'),
