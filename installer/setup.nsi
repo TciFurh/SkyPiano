@@ -8,7 +8,7 @@ Unicode true
 !define APPNAME     "Sky Piano"
 !define APPID       "SkyPiano"
 !define PUBLISHER   "Tloml-Starry"
-!define APPVER      "1.13.0"
+!define APPVER      "1.14.0"
 !define APPEXE      "SkyPiano.exe"
 !define REGKEY      "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPID}"
 !define APPKEY      "Software\${APPID}"
@@ -26,12 +26,12 @@ InstallDir "$PROGRAMFILES64\${APPNAME}"
 InstallDirRegKey HKLM "${APPKEY}" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
-SetCompressorDictSize 128
+SetCompressorDictSize 64
 BrandingText "${APPNAME} ${APPVER}"
 ShowInstDetails show
 ShowUninstDetails show
 
-VIProductVersion "1.13.0.0"
+VIProductVersion "1.14.0.0"
 VIAddVersionKey "ProductName"     "${APPNAME}"
 VIAddVersionKey "CompanyName"     "${PUBLISHER}"
 VIAddVersionKey "FileVersion"     "${APPVER}"
@@ -70,6 +70,12 @@ FunctionEnd
 Section "Sky Piano 主程序" SecMain
   SectionIn RO
   SetOutPath "$INSTDIR"
+
+  ; 1.14.0 起改用散文件部署，旧版留下的 app.asar 必须删掉，
+  ; 否则 Electron 仍然优先加载它，源码更新写了也不生效
+  Delete "$INSTDIR\resources\app.asar"
+  RMDir /r "$INSTDIR\resources\app.asar.unpacked"
+
   SetOverwrite on
   File /r "${SRC}\*.*"
 

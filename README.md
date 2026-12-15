@@ -14,20 +14,20 @@
 - **界面发声** — 六种音色，可让程序跟着演奏同步出声
 - **外观** — 自定义背景图、毛玻璃模糊与遮罩可调
 - **悬浮条** — 演奏时缩成小条贴在右下角，游戏里也能暂停、切歌
-- **自动更新检查** — 启动时查询两个平台的最新版本，只提示不强制
+- **自动更新检查** — 启动时比对仓库里的 `update.json`，有新版本点一下就把源码拉下来覆盖，重启即生效
 - **公告** — 启动动画结束后拉取仓库里的 `notice.json`，有新公告就弹一次；可点「不再提醒」跳过同一条
 
 ## 下载
 
 | 版本 | 说明 | Gitee | GitHub |
 | --- | --- | --- | --- |
-| v1.13.0 安装版 | 95 MB，装到 `Program Files`，带卸载 | [下载][g-setup] | [下载][h-setup] |
-| v1.13.0 免安装 | 86 MB，解压即用 | [下载][g-port] | [下载][h-port] |
+| v1.14.0 安装版 | 96 MB，装到 `Program Files`，带卸载 | [下载][g-setup] | [下载][h-setup] |
+| v1.14.0 免安装 | 87 MB，解压即用 | [下载][g-port] | [下载][h-port] |
 
-[g-setup]: https://gitee.com/Tloml-Starry/SkyPiano/releases/download/v1.13.0/SkyPiano-Setup-1.13.0.exe
-[h-setup]: https://github.com/TciFurh/SkyPiano/releases/download/v1.13.0/SkyPiano-Setup-1.13.0.exe
-[g-port]: https://gitee.com/Tloml-Starry/SkyPiano/releases/download/v1.13.0/SkyPiano-v1.13.0-win32-x64.7z
-[h-port]: https://github.com/TciFurh/SkyPiano/releases/download/v1.13.0/SkyPiano-v1.13.0-win32-x64.7z
+[g-setup]: https://gitee.com/Tloml-Starry/SkyPiano/releases/download/v1.14.0/SkyPiano-Setup-1.14.0.exe
+[h-setup]: https://github.com/TciFurh/SkyPiano/releases/download/v1.14.0/SkyPiano-Setup-1.14.0.exe
+[g-port]: https://gitee.com/Tloml-Starry/SkyPiano/releases/download/v1.14.0/SkyPiano-v1.14.0-win32-x64.7z
+[h-port]: https://github.com/TciFurh/SkyPiano/releases/download/v1.14.0/SkyPiano-v1.14.0-win32-x64.7z
 
 免安装版需要 7-Zip 或 Bandizip 解压。历史版本在 [Gitee Releases](https://gitee.com/Tloml-Starry/SkyPiano/releases) / [GitHub Releases](https://github.com/TciFurh/SkyPiano/releases)。
 
@@ -118,12 +118,16 @@ N  M  ,  .  /     音阶 11–15
 
 ## 更新机制
 
-每次启动会并行请求 Gitee 与 GitHub 的 `releases/latest`，取版本号较大的一个与本地比对：
+每次启动会先读仓库根目录的 `update.json`，拉不到再退回去请求两个平台的 `releases/latest`，取版本号较大的一个与本地比对。
 
 - 有新版本 → 右上角弹一条提示，显示版本号与更新摘要
-- 点「查看更新」→ 浏览器打开发布页，由你自己决定下不下
+- 点「立即更新」→ 按清单把 `src/` 与 `package.json` 逐文件拉下来覆盖本地，进度实时显示，完成后自动重启
 - 点「忽略此版本」→ 记住版本号，之后不再为它弹窗
-- **不下载、不覆盖、不自动重启**，程序文件不会被改动
+- 点「发布页」→ 浏览器打开发布页，想手动下安装包时用
+
+覆盖前所有文件会先下到临时目录并逐个校验大小与 sha1，全部就绪才动本地文件；写入时先备份，中途任何一步失败都会自动回滚，不会留下半新半旧的状态。
+
+改一行代码提交到仓库根目录的 `update.json` 对应的分支，下次启动用户就能收到，不必重新发包。发版时跑一次 `node scripts/make-manifest.js` 更新清单即可。
 
 设置页「更新」分组可以关掉启动检查，也可以随时手动检查。
 
@@ -145,7 +149,7 @@ SkyPiano/
 │  │  ├─ parser.js         曲谱解析、加密检测、曲库扫描
 │  │  ├─ input.js          SendInput 封装（手工构造 INPUT 结构）
 │  │  ├─ scancode.js       扫描码表与默认键位
-│  │  ├─ updater.js        Gitee / GitHub 版本检查
+│  │  ├─ updater.js        版本检查与源码覆盖更新
 │  │  ├─ win32.js          窗口查找、前台切换、提权启动
 │  │  └─ player-worker.js  高精度调度引擎
 │  ├─ preload/preload.js   contextBridge 白名单
