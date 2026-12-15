@@ -13,10 +13,15 @@ const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
 
 const files = [];
 
+// 统一按 LF 计算：仓库里存的是 LF，Windows 检出成 CRLF，不归一化的话大小与哈希都对不上
+function normalize(buf) {
+  return Buffer.from(buf.toString('utf8').replace(/\r\n/g, '\n'), 'utf8');
+}
+
 function add(rel) {
   const full = path.join(root, rel.split('/').join(path.sep));
   if (!fs.existsSync(full)) return;
-  const buf = fs.readFileSync(full);
+  const buf = normalize(fs.readFileSync(full));
   files.push({
     path: rel,
     size: buf.length,

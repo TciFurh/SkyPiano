@@ -1,12 +1,12 @@
 {
   "version": "1.14.0",
-  "updatedAt": "2026-12-15T00:44:40.094Z",
+  "updatedAt": "2026-12-15T00:47:00.467Z",
   "notes": "### 新增\n\n- **源码更新**：发现新版本后不再跳发布页下载安装包，程序直接把仓库里的 `src/` 与 `package.json` 逐文件拉下来覆盖本地，完成后自动重启生效。仓库根目录的 `update.json` 是更新清单（版本号 + 每个文件的大小与 sha1），提交即生效，不必等发版。\n- 下载走三个镜像依次回退：GitHub raw → jsDelivr → Gitee raw。全部文件先落到临时目录并逐个校验大小，全部就绪后才动本地文件；覆盖时先备份，中途出错自动回滚，不会留下半新半旧的状态。\n- 更新提示里实时显示「下载 3/17 · 42%」这样的进度，失败可点「重试」；原「查看更新」拆成「发布页」，需要手动下载时仍可打开。\n\n### 调整\n\n- 版本检查改为优先读 `update.json`：只要清单里的版本比本地新就提示，兜底才去看两边的 Release。",
   "files": [
     {
       "path": "package.json",
-      "size": 619,
-      "sha1": "525277011096d7807a91d3f2749741cd1fbdd50a"
+      "size": 598,
+      "sha1": "10039b7a4a83270dadc589d2d2d634fcd9a95c26"
     },
     {
       "path": "src/main/film.js",
@@ -40,8 +40,8 @@
     },
     {
       "path": "src/main/updater.js",
-      "size": 12407,
-      "sha1": "576deb270229166b773f5420d89bc1e5fe51de1e"
+      "size": 12886,
+      "sha1": "6f1442a8dbb8fd0d7822dac1ff9bc30eb4289949"
     },
     {
       "path": "src/main/win32.js",
