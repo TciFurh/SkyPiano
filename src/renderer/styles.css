@@ -688,6 +688,15 @@ button { font-family: inherit; cursor: default; }
 
 .pill--btn:hover { background: rgba(255, 255, 255, 0.11); color: var(--c-label); }
 
+/* 顺序播放开启态：白底黑字，和主播放键同一套「亮＝激活」语言 */
+.pill--btn.is-on {
+  background: #fff;
+  color: #0a0a0b;
+  border-color: transparent;
+  font-weight: 600;
+}
+.pill--btn.is-on:hover { background: #e8e8ea; color: #0a0a0b; }
+
 .status {
   font-size: 11.5px;
   color: var(--c-label-2);
@@ -1122,6 +1131,7 @@ body.is-compact .compact-bar::before {
   font-size: 9px; color: var(--c-label-3); -webkit-app-region: drag;
 }
 .cb-dot { opacity: 0.45; }
+.cb-seq { color: var(--c-label-2); font-variant-numeric: tabular-nums; }
 
 /* ─────────── 练习模式 ─────────── */
 .practice {
