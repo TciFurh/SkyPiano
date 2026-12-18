@@ -1,6 +1,6 @@
 {
   "name": "skypiano",
-  "version": "1.15.0",
+  "version": "1.16.0",
   "private": true,
   "description": "Sky Piano — 光遇自动弹琴、练习与曲谱编辑",
   "main": "src/main/main.js",

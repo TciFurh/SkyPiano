@@ -31,7 +31,10 @@
     tNow: $('tNow'),
     tTotal: $('tTotal'),
     speedPill: $('speedPill'),
-    seqPill: $('seqPill'),
+    modePill: $('modePill'),
+    modePop: $('modePop'),
+    popSw: $('popSw'),
+    modeSeg: $('modeSeg'),
     status: $('status'),
 
     countdown: $('countdown'),
@@ -66,8 +69,7 @@
 
     timbreGrid: $('timbreGrid'),
     swFollow: $('swFollow'),
-    swLoop: $('swLoop'),
-    swSeq: $('swSeq'),
+    swBeh: $('swBeh'),
     swCompact: $('swCompact'),
     btnBg: $('btnBg'),
     btnBgClear: $('btnBgClear'),
@@ -129,8 +131,12 @@
     tab: 'all',
     favorites: [],
     recent: [],
-    loop: false,
-    sequential: false,
+    playBehavior: false, // 是否启用「一首弹完后」的播放行为
+    playMode: 'seq',    // 'loop' 单曲循环 | 'seq' 顺序播放 | 'shuffle' 随机播放
+    shuffleBag: [],     // 随机播放：本轮还没放到的曲目 file 列表（洗好的牌堆）
+    shuffleSig: '',     // 牌堆对应的列表签名，列表变了就重洗
+    shuffleTotal: 0,
+    shufflePos: 0,
     audioFollow: false,
     timbre: 'piano',
     compactMode: true,
@@ -225,7 +231,7 @@
       view = view.filter((x) => rank.has(x.file)).sort((a, b) => rank.get(a.file) - rank.get(b.file));
     }
     S.libView = q ? view.filter((x) => x.name.toLowerCase().includes(q)) : view;
-    seqPosCache.file = ''; // 列表变了（切分组 / 搜索），悬浮条的「顺序 x/y」缓存作废
+    behCache.key = ''; // 列表变了（切分组 / 搜索），悬浮条的「顺序 x/y」缓存作废
     el.searchCount.textContent = S.libView.length ? String(S.libView.length) : '';
 
     el.lib.textContent = '';
@@ -586,15 +592,39 @@
     exitCompact();
   }
 
-  /* ───────────── 顺序播放 ─────────────
-     当前曲目弹完 → 按当前曲库列表（含搜索/分组过滤后的可见顺序）接下一首。
-     返回值：'ok' 已接上并开播；'end' 列表到头 / 后面没有能播的曲目；
+  /* ───────────── 播放行为（单曲循环 / 顺序播放 / 随机播放） ─────────────
+     S.playBehavior 为真时，一首弹完按 S.playMode 决定接下来怎么播：
+       loop    → 从头再弹这首
+       seq     → 按当前曲库列表（含搜索/分组过滤后的可见顺序）接下一首，到列表末尾停
+       shuffle → 从当前列表随机抽下一首，不立刻重复；一轮放完重新洗牌接着放
+     advancePlay 返回值：'ok' 已接上并开播；'end' 没得可播了（列表到头 / 全读不了）；
              'abort' 游戏窗口问题之类的硬失败（状态已由 beginPlay 写好）；
              'stale' 期间被手动停止 / 切歌打断，调用方什么都别动。 */
+  const PLAY_MODE_NAME = { loop: '单曲循环', seq: '顺序播放', shuffle: '随机播放' };
   let seqBusy = false;
 
   function seqList() {
     return S.libView && S.libView.length ? S.libView : S.libAll;
+  }
+
+  function shuffleSig(list) {
+    return `${list.length}|${list[0] ? list[0].file : ''}|${list[list.length - 1] ? list[list.length - 1].file : ''}`;
+  }
+
+  /* 重洗一轮：排除当前这首（列表只有一首时没得排），位置把当前这首算作第 1 首 */
+  function shuffleReset(list, curFile) {
+    const files = list.map((x) => x.file).filter((f) => list.length <= 1 || f !== curFile);
+    for (let i = files.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const t = files[i];
+      files[i] = files[j];
+      files[j] = t;
+    }
+    S.shuffleBag = files;
+    S.shuffleTotal = list.length;
+    S.shuffleSig = shuffleSig(list);
+    S.shufflePos = list.some((x) => x.file === curFile) ? 1 : 0;
+    behCache.key = '';
   }
 
   async function sequentialAdvance(token) {
@@ -634,12 +664,58 @@
     }
   }
 
-  function seqFinish() {
+  async function shuffleAdvance(token) {
+    if (seqBusy) return 'stale';
+    const list = seqList();
+    if (!list || !list.length) return 'end';
+
+    seqBusy = true;
+    try {
+      let guard = list.length + 1;
+      while (guard-- > 0) {
+        if (S.seqToken !== token) return 'stale';
+        const sig = shuffleSig(list);
+        // 列表变了，或者这一轮已经放完（牌堆空）→ 重洗一轮，排除当前这首免得连着重复
+        if (S.shuffleSig !== sig || !Array.isArray(S.shuffleBag) || !S.shuffleBag.length) {
+          shuffleReset(list, S.score ? S.score.file : '');
+          if (!S.shuffleBag.length) return 'end';
+        }
+        const file = S.shuffleBag.pop();
+        S.shufflePos = S.shuffleTotal - S.shuffleBag.length;
+        behCache.key = '';
+        let loaded = false;
+        try {
+          loaded = await openScore(file, { keepPlay: true });
+        } catch (_) {
+          loaded = false;
+        }
+        if (S.seqToken !== token) return 'stale';
+        if (!loaded || !S.playable) continue; // 读不了 / 没音符：丢掉这张牌接着抽
+        setStatus(`随机播放 ${S.shufflePos}/${S.shuffleTotal}`, 'playing');
+        const r = await beginPlay(0);
+        if (S.seqToken !== token) return 'stale';
+        if (r && r.ok === false) {
+          if (r.code === 'NO_GAME' || r.code === 'NO_FOCUS') return 'abort';
+          continue;
+        }
+        return 'ok';
+      }
+      return 'end';
+    } finally {
+      seqBusy = false;
+    }
+  }
+
+  function advancePlay(mode, token) {
+    return mode === 'shuffle' ? shuffleAdvance(token) : sequentialAdvance(token);
+  }
+
+  function behaviorFinish() {
     S.state = 'idle';
     S.t = 0;
     setPlayIcon(false);
     updateBar(0);
-    setStatus('顺序播放完成');
+    setStatus(S.playMode === 'seq' ? '顺序播放完成' : S.playMode === 'shuffle' ? '随机播放结束' : '完成');
     exitCompact();
   }
 
@@ -651,14 +727,14 @@
       S.t = msg.t;
     } else if (msg.type === 'done') {
       paintActive(new Set());
-      if (S.loop) {
-        setStatus('循环播放', 'playing');
+      if (S.playBehavior && S.playMode === 'loop') {
+        setStatus('单曲循环', 'playing');
         setTimeout(() => beginPlay(0), 320);
         return;
       }
-      if (S.sequential && S.state === 'playing') {
+      if (S.playBehavior && (S.playMode === 'seq' || S.playMode === 'shuffle') && S.state === 'playing') {
         const token = ++S.seqToken;
-        sequentialAdvance(token).then((r) => {
+        advancePlay(S.playMode, token).then((r) => {
           if (S.seqToken !== token || r === 'stale') return; // 被手动操作打断，界面交给手动那边
           if (r === 'ok') return;
           if (r === 'abort') {
@@ -669,7 +745,7 @@
             exitCompact();
             return;
           }
-          seqFinish();
+          behaviorFinish();
         });
         return;
       }
@@ -1263,15 +1339,34 @@
 
     // —— 音色 / 播放行为 / 外观 ——
     renderTimbreGrid();
-    setSwitch(el.swLoop, S.loop);
-    setSwitch(el.swSeq, S.sequential);
+    setSwitch(el.swBeh, S.playBehavior);
     setSwitch(el.swFollow, S.audioFollow);
     setSwitch(el.swCompact, S.compactMode);
-    applySeqUI();
+    applyBehaviorUI();
 
-    el.swLoop.addEventListener('click', () => toggleLoop(!S.loop));
-    el.swSeq.addEventListener('click', () => toggleSequential(!S.sequential));
-    el.seqPill.addEventListener('click', () => toggleSequential(!S.sequential));
+    el.swBeh.addEventListener('click', () => setPlayBehavior(!S.playBehavior));
+    el.popSw.addEventListener('click', () => setPlayBehavior(!S.playBehavior));
+    el.modePill.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (el.modePop.classList.contains('is-hidden')) openModePop();
+      else closeModePop();
+    });
+    el.modePop.addEventListener('click', (e) => {
+      const b = e.target.closest('.mode-opt');
+      if (!b) return;
+      setPlayBehavior(true, b.dataset.mode);
+      closeModePop();
+    });
+    el.modeSeg.addEventListener('click', (e) => {
+      const b = e.target.closest('.seg-item');
+      if (!b) return;
+      setPlayBehavior(true, b.dataset.mode);
+    });
+    document.addEventListener('mousedown', (e) => {
+      if (el.modePop.classList.contains('is-hidden')) return;
+      if (e.target && e.target.closest && e.target.closest('#modeWrap')) return;
+      closeModePop();
+    });
     el.swFollow.addEventListener('click', () => {
       S.audioFollow = !S.audioFollow;
       setSwitch(el.swFollow, S.audioFollow);
@@ -1419,6 +1514,10 @@
     el.sheetBackdrop.addEventListener('click', closeSheet);
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        if (el.modePop && !el.modePop.classList.contains('is-hidden')) {
+          closeModePop();
+          return;
+        }
         if (S.capturing >= 0) {
           S.capturing = -1;
           renderKeymapEditor();
@@ -1537,41 +1636,61 @@
     node.setAttribute('aria-checked', on ? 'true' : 'false');
   }
 
-  /* 循环播放 / 顺序播放：两者都作用于「一首弹完之后」，同时开语义打架，互斥互关 */
-  function applySeqUI() {
-    setSwitch(el.swSeq, S.sequential);
-    setSwitch(el.swLoop, S.loop);
-    if (el.seqPill) {
-      el.seqPill.classList.toggle('is-on', S.sequential);
-      el.seqPill.setAttribute('aria-pressed', S.sequential ? 'true' : 'false');
-      el.seqPill.textContent = S.sequential ? '顺序 开' : '顺序';
-      el.seqPill.title = S.sequential
-        ? '顺序播放已开启：一首弹完自动接当前列表的下一首（点击关闭）'
-        : '顺序播放：一首弹完自动接当前列表的下一首';
+  /* 播放行为：一个总开关（启用播放行为）+ 三选一（单曲循环 / 顺序播放 / 随机播放）。
+     设置页、播放条药丸、上弹菜单都调 applyBehaviorUI 同步状态 */
+  function applyBehaviorUI() {
+    const on = !!S.playBehavior;
+    const name = PLAY_MODE_NAME[S.playMode] || PLAY_MODE_NAME.seq;
+    setSwitch(el.swBeh, on);
+    setSwitch(el.popSw, on);
+    if (el.modeSeg) {
+      for (const b of el.modeSeg.children) {
+        const active = b.dataset.mode === S.playMode;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-checked', active ? 'true' : 'false');
+      }
     }
-    seqPosCache.file = '';
+    if (el.modePop) {
+      for (const b of el.modePop.querySelectorAll('.mode-opt')) {
+        const active = b.dataset.mode === S.playMode;
+        b.classList.toggle('is-picked', active);
+        b.classList.toggle('is-on', active && on);
+        b.setAttribute('aria-checked', active && on ? 'true' : 'false');
+      }
+    }
+    if (el.modePill) {
+      el.modePill.classList.toggle('is-on', on);
+      el.modePill.textContent = on ? name : '弹完即停';
+      el.modePill.title = on
+        ? `播放行为：${name}（点击更换）`
+        : '播放行为：关，一首弹完即停（点击设置）';
+      el.modePill.setAttribute('aria-expanded', el.modePop && !el.modePop.classList.contains('is-hidden') ? 'true' : 'false');
+    }
+    behCache.key = '';
   }
 
-  function toggleLoop(on) {
-    S.loop = !!on;
-    const patch = { loop: S.loop };
-    if (S.loop && S.sequential) {
-      S.sequential = false;
-      patch.sequential = false;
+  function setPlayBehavior(on, mode) {
+    S.playBehavior = !!on;
+    const patch = { playBehavior: S.playBehavior };
+    if (mode && PLAY_MODE_NAME[mode] && mode !== S.playMode) {
+      S.playMode = mode;
+      patch.playMode = mode;
+      S.shuffleSig = ''; // 换了玩法，随机牌堆作废
     }
-    applySeqUI();
+    applyBehaviorUI();
     sky.settings.set(patch);
   }
 
-  function toggleSequential(on) {
-    S.sequential = !!on;
-    const patch = { sequential: S.sequential };
-    if (S.sequential && S.loop) {
-      S.loop = false;
-      patch.loop = false;
-    }
-    applySeqUI();
-    sky.settings.set(patch);
+  function openModePop() {
+    if (!el.modePop) return;
+    el.modePop.classList.remove('is-hidden');
+    if (el.modePill) el.modePill.setAttribute('aria-expanded', 'true');
+  }
+
+  function closeModePop() {
+    if (!el.modePop || el.modePop.classList.contains('is-hidden')) return;
+    el.modePop.classList.add('is-hidden');
+    if (el.modePill) el.modePill.setAttribute('aria-expanded', 'false');
   }
 
   function renderTimbreGrid() {
@@ -1616,6 +1735,7 @@
   }
 
   function enterCompact() {
+    closeModePop();
     if (!S.compactMode) return;
     document.body.classList.add('is-compact');
     sky.window.compact(true);
@@ -1686,16 +1806,29 @@
     }
   }
 
-  let seqPosCache = { file: '', text: '' };
+  let behCache = { key: '', text: '' };
 
-  function seqPosText() {
-    if (!S.sequential || !S.score) return '';
+  /* 悬浮条上的播放行为提示：单曲循环 / 顺序 399/1588 / 随机 12/1588 */
+  function behaviorPosText() {
+    if (!S.playBehavior || !S.score) return '';
     const file = S.score.file;
-    if (seqPosCache.file === file && seqPosCache.on === S.sequential) return seqPosCache.text;
+    const key = `${S.playMode}|${file}`;
+    if (behCache.key === key) return behCache.text;
+    let text = '';
     const list = seqList();
-    const i = list.findIndex((x) => x.file === file);
-    const text = i >= 0 ? `顺序 ${i + 1}/${list.length}` : '顺序播放';
-    seqPosCache = { file, on: S.sequential, text };
+    if (S.playMode === 'loop') {
+      text = '单曲循环';
+    } else if (S.playMode === 'shuffle') {
+      if (S.shuffleSig === shuffleSig(list) && S.shuffleTotal > 0) {
+        text = `随机 ${Math.min(S.shuffleTotal, Math.max(1, S.shufflePos || 0))}/${S.shuffleTotal}`;
+      } else {
+        text = '随机播放';
+      }
+    } else {
+      const i = list.findIndex((x) => x.file === file);
+      text = i >= 0 ? `顺序 ${i + 1}/${list.length}` : '顺序播放';
+    }
+    behCache = { key, text };
     return text;
   }
 
@@ -1710,7 +1843,7 @@
     el.cbIcoPause.classList.toggle('is-hidden', !playing);
     el.cbPlay.setAttribute('aria-label', playing ? '暂停' : '播放');
     if (el.cbSeq) {
-      const pos = seqPosText();
+      const pos = behaviorPosText();
       el.cbSeq.textContent = pos;
       el.cbSeq.classList.toggle('is-hidden', !pos);
       if (el.cbSeqDot) el.cbSeqDot.classList.toggle('is-hidden', !pos);
@@ -1987,8 +2120,9 @@
     S.countdown = Number.isFinite(S.settings.countdownSec) ? S.settings.countdownSec : 3;
 
     S.timbre = S.settings.timbre || 'piano';
-    S.loop = !!S.settings.loop;
-    S.sequential = !!S.settings.sequential && !S.loop; // 两者互斥，万一配置里同时为真以循环优先
+    // 播放行为：总开关 + 三选一模式（旧配置的迁移在主进程 loadSettings 里做）
+    S.playMode = ['loop', 'seq', 'shuffle'].includes(S.settings.playMode) ? S.settings.playMode : 'seq';
+    S.playBehavior = S.settings.playBehavior === true;
     S.audioFollow = !!S.settings.audioFollow;
     S.compactMode = S.settings.compactMode !== false;
     S.bgImage = S.settings.bgImage || '';
