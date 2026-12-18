@@ -143,6 +143,7 @@
       </div>
 
       <div class="transport-right">
+        <button class="pill pill--btn" id="seqPill" aria-pressed="false" title="顺序播放：一首弹完自动接当前列表的下一首">顺序</button>
         <button class="pill pill--btn" id="speedPill" title="播放速度">1.0×</button>
         <span class="status" id="status">待机</span>
       </div>
@@ -233,10 +234,14 @@
         <button class="switch" id="swLoop" role="switch" aria-checked="false" aria-label="循环播放"></button>
       </div>
       <div class="switch-row">
+        <span class="field-label">顺序播放</span>
+        <button class="switch" id="swSeq" role="switch" aria-checked="false" aria-label="顺序播放"></button>
+      </div>
+      <div class="switch-row">
         <span class="field-label">播放时缩成悬浮条</span>
         <button class="switch" id="swCompact" role="switch" aria-checked="true" aria-label="播放时缩成悬浮条"></button>
       </div>
-      <p class="group-desc">悬浮条会置顶在屏幕右下角，可随时停止，不会挡住游戏画面。</p>
+      <p class="group-desc">顺序播放：一首弹完自动接当前曲库列表的下一首，到列表末尾停止；与循环播放互斥（开一个会自动关掉另一个）。悬浮条会置顶在屏幕右下角，可随时停止，不会挡住游戏画面。</p>
     </div>
 
     <div class="group">
@@ -317,6 +322,7 @@
   </div>
   <div class="cb-tip">
     <span>空格 播放</span><span class="cb-dot">·</span><span>Ctrl+Alt+← → 切歌</span><span class="cb-dot">·</span><span>Esc 停止</span>
+    <span class="cb-dot is-hidden" id="cbSeqDot">·</span><span class="cb-seq is-hidden" id="cbSeq">顺序 1/10</span>
   </div>
 </div>
 

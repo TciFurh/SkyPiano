@@ -22,6 +22,7 @@ let worker = null;
 let ctrlBuf = null;
 let settings = null;
 let current = null; // { score, instrument, file }
+let demoStubStart = false; // 仅 --shot 截图验收用：player:start 假装成功，好走通顺序连播成功分支
 let lastProgress = { t: 0, index: 0, total: 0 };
 
 const DEFAULTS = {
@@ -35,6 +36,7 @@ const DEFAULTS = {
   favorites: [],
   recent: [],
   loop: false,
+  sequential: false,
   audioFollow: false,
   compactMode: true,
   timbre: 'piano',
@@ -561,6 +563,53 @@ function createWindow() {
               win.setResizable(false);
               await win.webContents.executeJavaScript("document.body.classList.add('is-compact')");
               await new Promise((r) => setTimeout(r, 500));
+            } else if (demo === 'seq') {
+              // 顺序播放：点亮开关 → 假装正在演奏 → 让 worker 报 done → 看是否自动接列表下一首
+              await win.webContents.executeJavaScript(
+                `window.__sky.openScore(${JSON.stringify(sample.replace(/\\\\/g, '\\'))})`
+              );
+              await new Promise((r) => setTimeout(r, 800));
+              await win.webContents.executeJavaScript(
+                "if (!window.__sky.S.sequential) document.getElementById('seqPill').click()"
+              );
+              await new Promise((r) => setTimeout(r, 120));
+              demoStubStart = true;
+              const out = await win.webContents.executeJavaScript(`
+                (async () => {
+                  const S = window.__sky.S;
+                  const list = S.libView;
+                  const i = list.findIndex((x) => x.file === S.score.file);
+                  const before = { name: S.score.name, idx: i, next: list[i + 1] ? list[i + 1].file : null, total: list.length };
+                  // 没有光遇窗口时 beginPlay 会走 NO_GAME 分支；这里桩掉 start 以验证成功续播路径
+                  let patched = false;
+                  try {
+                    const orig = window.sky.player.start;
+                    window.sky.player.start = async () => ({ ok: true, noteCount: 1, duration: 1000 });
+                    patched = window.sky.player.start !== orig;
+                  } catch (e) { patched = false; }
+                  S.state = 'playing';
+                  window.__sky.playerEvent({ type: 'done' });
+                  await new Promise((r) => setTimeout(r, 1000));
+                  return {
+                    patched,
+                    before,
+                    after: {
+                      name: S.score.name,
+                      file: S.score.file,
+                      state: S.state,
+                      status: document.getElementById('status').textContent,
+                      cbSeq: document.getElementById('cbSeq').textContent,
+                      cbSeqHidden: document.getElementById('cbSeq').classList.contains('is-hidden'),
+                      compact: document.body.classList.contains('is-compact'),
+                      pillOn: document.getElementById('seqPill').classList.contains('is-on'),
+                      pillText: document.getElementById('seqPill').textContent,
+                    },
+                  };
+                })()
+              `);
+              console.log('SEQ ' + JSON.stringify(out));
+              demoStubStart = false;
+              await new Promise((r) => setTimeout(r, 300));
             }
           }
           if (process.argv.includes('--shot')) {
@@ -832,6 +881,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('player:start', async (_e, opts) => {
+    if (demoStubStart) return { ok: true, noteCount: 1, duration: 1000 };
     try {
       return await startPlay(opts);
     } catch (e) {
