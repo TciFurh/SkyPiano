@@ -143,7 +143,28 @@
       </div>
 
       <div class="transport-right">
-        <button class="pill pill--btn" id="seqPill" aria-pressed="false" title="顺序播放：一首弹完自动接当前列表的下一首">顺序</button>
+        <div class="mode-wrap" id="modeWrap">
+          <button class="pill pill--btn" id="modePill" aria-haspopup="menu" aria-expanded="false" title="播放行为：一首弹完后怎么播，点击选择">弹完即停</button>
+          <div class="mode-pop is-hidden" id="modePop" role="menu" aria-label="播放行为">
+            <div class="mode-pop-row">
+              <span class="field-label">启用播放行为</span>
+              <button class="switch switch--sm" id="popSw" role="switch" aria-checked="false" aria-label="启用播放行为"></button>
+            </div>
+            <div class="mode-sep" aria-hidden="true"></div>
+            <button class="mode-opt" data-mode="loop" role="menuitemradio" aria-checked="false">
+              <span class="mo-txt"><span class="mo-name">单曲循环</span><span class="mo-sub">一首弹完从头再弹</span></span>
+              <span class="mo-check" aria-hidden="true">✓</span>
+            </button>
+            <button class="mode-opt" data-mode="seq" role="menuitemradio" aria-checked="false">
+              <span class="mo-txt"><span class="mo-name">顺序播放</span><span class="mo-sub">接当前列表下一首，到头停</span></span>
+              <span class="mo-check" aria-hidden="true">✓</span>
+            </button>
+            <button class="mode-opt" data-mode="shuffle" role="menuitemradio" aria-checked="false">
+              <span class="mo-txt"><span class="mo-name">随机播放</span><span class="mo-sub">当前列表打乱放，一轮后重洗</span></span>
+              <span class="mo-check" aria-hidden="true">✓</span>
+            </button>
+          </div>
+        </div>
         <button class="pill pill--btn" id="speedPill" title="播放速度">1.0×</button>
         <span class="status" id="status">待机</span>
       </div>
@@ -230,18 +251,22 @@
     <div class="group">
       <h3>播放行为</h3>
       <div class="switch-row">
-        <span class="field-label">循环播放</span>
-        <button class="switch" id="swLoop" role="switch" aria-checked="false" aria-label="循环播放"></button>
+        <span class="field-label">启用播放行为</span>
+        <button class="switch" id="swBeh" role="switch" aria-checked="false" aria-label="启用播放行为"></button>
       </div>
-      <div class="switch-row">
-        <span class="field-label">顺序播放</span>
-        <button class="switch" id="swSeq" role="switch" aria-checked="false" aria-label="顺序播放"></button>
+      <div class="kv">
+        <span>一首弹完后</span>
+        <div class="seg" id="modeSeg" role="radiogroup" aria-label="播放行为">
+          <button class="seg-item" data-mode="loop" role="radio" aria-checked="false">单曲循环</button>
+          <button class="seg-item" data-mode="seq" role="radio" aria-checked="false">顺序播放</button>
+          <button class="seg-item" data-mode="shuffle" role="radio" aria-checked="false">随机播放</button>
+        </div>
       </div>
       <div class="switch-row">
         <span class="field-label">播放时缩成悬浮条</span>
         <button class="switch" id="swCompact" role="switch" aria-checked="true" aria-label="播放时缩成悬浮条"></button>
       </div>
-      <p class="group-desc">顺序播放：一首弹完自动接当前曲库列表的下一首，到列表末尾停止；与循环播放互斥（开一个会自动关掉另一个）。悬浮条会置顶在屏幕右下角，可随时停止，不会挡住游戏画面。</p>
+      <p class="group-desc">关闭「启用播放行为」时一首弹完就停（弹完即停）。单曲循环：从头再弹；顺序播放：接当前曲库列表的下一首，放到列表末尾停止；随机播放：把当前列表打乱依次放，一轮放完重新洗牌。播放条右侧的「弹完即停 / 单曲循环 / …」按钮点开也能直接切换。</p>
     </div>
 
     <div class="group">

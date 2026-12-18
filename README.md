@@ -7,7 +7,8 @@
 ## 功能
 
 - **自动演奏** — 播放前按进程名定位光遇并置顶，切不过去就不开始；演奏中失焦即暂停，避免按键打进聊天框
-- **曲库管理** — 全部 / 收藏 / 最近，悬停看音符数、时长、BPM、声部；支持循环、顺序播放、变速、上下首
+- **曲库管理** — 全部 / 收藏 / 最近，悬停看音符数、时长、BPM、声部；支持变速、上下首
+- **播放行为** — 点播放条药丸展开菜单：一个总开关 + 单曲循环 / 顺序播放 / 随机播放三选一，设置页同样可调；悬浮条实时显示 `顺序 399/1588`、`随机 2/1588` 这样的进度
 - **练习模式** — 乐谱分页 + 十五键高亮，和弦成组判定，错键直接标在琴键上，示范可停，练完出错误统计
 - **录制成谱** — 照着弹一遍就生成曲谱：只管按琴键，第一个音自动起表，弹完直接进编辑器微调
 - **曲谱编辑器** — 钢琴卷帘写入、框选复制粘贴、拖拽定位、撤销、正交网格吸附，导出与曲谱文件同格式
@@ -21,13 +22,13 @@
 
 | 版本 | 说明 | Gitee | GitHub |
 | --- | --- | --- | --- |
-| v1.15.0 安装版 | 96 MB，装到 `Program Files`，带卸载 | [下载][g-setup] | [下载][h-setup] |
-| v1.15.0 免安装 | 87 MB，解压即用 | [下载][g-port] | [下载][h-port] |
+| v1.16.0 安装版 | 96 MB，装到 `Program Files`，带卸载 | [下载][g-setup] | [下载][h-setup] |
+| v1.16.0 免安装 | 87 MB，解压即用 | [下载][g-port] | [下载][h-port] |
 
-[g-setup]: https://gitee.com/Tloml-Starry/SkyPiano/releases/download/v1.15.0/SkyPiano-Setup-1.15.0.exe
-[h-setup]: https://github.com/TciFurh/SkyPiano/releases/download/v1.15.0/SkyPiano-Setup-1.15.0.exe
-[g-port]: https://gitee.com/Tloml-Starry/SkyPiano/releases/download/v1.15.0/SkyPiano-v1.15.0-win32-x64.7z
-[h-port]: https://github.com/TciFurh/SkyPiano/releases/download/v1.15.0/SkyPiano-v1.15.0-win32-x64.7z
+[g-setup]: https://gitee.com/Tloml-Starry/SkyPiano/releases/download/v1.16.0/SkyPiano-Setup-1.16.0.exe
+[h-setup]: https://github.com/TciFurh/SkyPiano/releases/download/v1.16.0/SkyPiano-Setup-1.16.0.exe
+[g-port]: https://gitee.com/Tloml-Starry/SkyPiano/releases/download/v1.16.0/SkyPiano-v1.16.0-win32-x64.7z
+[h-port]: https://github.com/TciFurh/SkyPiano/releases/download/v1.16.0/SkyPiano-v1.16.0-win32-x64.7z
 
 免安装版需要 7-Zip 或 Bandizip 解压。历史版本在 [Gitee Releases](https://gitee.com/Tloml-Starry/SkyPiano/releases) / [GitHub Releases](https://github.com/TciFurh/SkyPiano/releases)。
 
