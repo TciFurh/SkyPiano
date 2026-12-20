@@ -10,6 +10,11 @@
     searchCount: $('searchCount'),
     btnDir: $('btnDir'),
     btnOpenFile: $('btnOpenFile'),
+    libSort: $('libSort'),
+    plSel: $('plSel'),
+    plNew: $('plNew'),
+    plDel: $('plDel'),
+    btnTranscribe: $('btnTranscribe'),
 
     trackName: $('trackName'),
     trackMeta: $('trackMeta'),
@@ -95,6 +100,21 @@
     cbSeqDot: $('cbSeqDot'),
     cbIcoPlay: $('cbIcoPlay'),
     cbIcoPause: $('cbIcoPause'),
+    cbGear: $('cbGear'),
+    cbPop: $('cbPop'),
+    cbOpacity: $('cbOpacity'),
+    cbOpacityVal: $('cbOpacityVal'),
+    cbPass: $('cbPass'),
+    cbResetPos: $('cbResetPos'),
+    cbUnlock: $('cbUnlock'),
+    cbTimer: $('cbTimer'),
+    cbTimerDot: $('cbTimerDot'),
+    swPlayer: $('swPlayer'),
+    swPass: $('swPass'),
+    cbOpaRange: $('cbOpaRange'),
+    cbOpaVal: $('cbOpaVal'),
+    stopPlays: $('stopPlays'),
+    stopMin: $('stopMin'),
 
     updateToast: $('updateToast'),
     utTitle: $('utTitle'),
@@ -156,7 +176,21 @@
     updateOn: true,
     cdToken: 0,      // 倒计时取消令牌，切歌时自增让旧倒计时失效
     seqToken: 0,     // 顺序播放令牌：手动停止 / 切歌 / 选曲时自增，让进行中的自动连播失效
-    switching: false // 切歌中：停止事件不要展开主界面
+    switching: false, // 切歌中：停止事件不要展开主界面
+    // v1.17
+    sortMode: 'name',
+    playlists: [],
+    activePlaylist: '',
+    compactOpacity: 0.94,
+    compactClickThrough: false,
+    playerMode: false,
+    stopAfterPlays: 0,
+    stopAfterMin: 0,
+    stopAt: 0,        // 定时停止的时间戳（0=不定时）
+    playedCount: 0,   // 本轮已完整播完的遍数
+    cdSeek: 0,        // 当前倒计时对应的起始位置
+    barDragging: false,
+    localEngine: { token: 0, timer: 0, notes: [], ptr: 0, seek: 0, startWall: 0, speed: 1 },
   };
 
   const ROMAN = ['一', '二', '三', '四', '五'];
@@ -221,24 +255,58 @@
   }
 
   /* ───────────── 曲库 ───────────── */
+  function sortLibrary(list) {
+    const mode = S.sortMode;
+    const cmpName = (a, b) => String(a.name).localeCompare(String(b.name), 'zh-Hans-CN');
+    if (mode === 'name') return list.slice().sort(cmpName);
+    const val = (x) => {
+      const m = x.meta;
+      if (!m || !m.ok) return null;
+      if (mode === 'dur') return Number(m.duration) || 0;
+      if (mode === 'bpm') return Number(m.bpm) || null;
+      if (mode === 'notes') return Number(m.noteCount) || 0;
+      return null;
+    };
+    return list.slice().sort((a, b) => {
+      const va = val(a);
+      const vb = val(b);
+      if (va == null && vb == null) return cmpName(a, b);
+      if (va == null) return 1;
+      if (vb == null) return -1;
+      if (va !== vb) return mode === 'bpm' ? va - vb : vb - va; // BPM 升序（慢→快）；时长/音符数降序
+      return cmpName(a, b);
+    });
+  }
+
   function renderLibrary() {
     const q = el.search.value.trim().toLowerCase();
-    let view = S.libAll;
+    let view = S.libAll.slice();
     if (S.tab === 'fav') {
       view = view.filter((x) => S.favorites.includes(x.file));
     } else if (S.tab === 'recent') {
       const rank = new Map(S.recent.map((f, i) => [f, i]));
       view = view.filter((x) => rank.has(x.file)).sort((a, b) => rank.get(a.file) - rank.get(b.file));
+    } else if (S.tab === 'pl') {
+      const pl = currentPlaylist();
+      const set = new Set(pl ? pl.files : []);
+      view = view.filter((x) => set.has(x.file));
     }
-    S.libView = q ? view.filter((x) => x.name.toLowerCase().includes(q)) : view;
-    behCache.key = ''; // 列表变了（切分组 / 搜索），悬浮条的「顺序 x/y」缓存作废
+    if (q) view = view.filter((x) => x.name.toLowerCase().includes(q) || (x.meta && x.meta.ok && String(x.meta.author || '').toLowerCase().includes(q)));
+    // 最近分组保持播放时间顺序，除非用户主动选了其它排序
+    if (!(S.tab === 'recent' && S.sortMode === 'name')) view = sortLibrary(view);
+    S.libView = view;
+    behCache.key = ''; // 列表变了（切分组 / 搜索 / 排序），悬浮条的「顺序 x/y」缓存作废
     el.searchCount.textContent = S.libView.length ? String(S.libView.length) : '';
 
     el.lib.textContent = '';
     if (!S.libView.length) {
       const d = document.createElement('div');
       d.className = 'lib-empty';
-      d.textContent = S.libAll.length ? '没有匹配的曲目' : '曲库是空的，选一个目录试试';
+      let msg = S.libAll.length ? '没有匹配的曲目' : '曲库是空的，选一个目录试试';
+      if (S.tab === 'pl' && S.libAll.length) {
+        msg = S.playlists.length ? '这个歌单还是空的：右键曲目 →「添加到歌单…」，或把曲谱 JSON 拖进窗口导入' : '还没有歌单：点上方「＋」新建，或把曲谱 JSON 拖进窗口';
+      }
+      d.innerHTML = `<p>${escapeHtml(msg)}</p>`;
       el.lib.appendChild(d);
       return;
     }
@@ -259,7 +327,9 @@
 
       const size = document.createElement('span');
       size.className = 'lib-size';
-      size.textContent = fmtSize(item.size);
+      const meta = item.meta;
+      if (meta && meta.ok && meta.duration) size.textContent = fmtTime(meta.duration);
+      else size.textContent = fmtSize(item.size);
 
       const fav = document.createElement('span');
       fav.className = 'lib-fav' + (S.favorites.includes(item.file) ? ' is-on' : '');
@@ -271,6 +341,168 @@
       frag.appendChild(row);
     }
     el.lib.appendChild(frag);
+  }
+
+  /* ───────── 歌单 ───────── */
+  function currentPlaylist() {
+    return S.playlists.find((p) => p.id === S.activePlaylist) || S.playlists[0] || null;
+  }
+
+  function renderPlaylistSel() {
+    if (!el.plSel) return;
+    if (!S.playlists.some((p) => p.id === S.activePlaylist)) S.activePlaylist = S.playlists[0] ? S.playlists[0].id : '';
+    el.plSel.textContent = '';
+    if (!S.playlists.length) {
+      const o = document.createElement('option');
+      o.value = '';
+      o.textContent = '（还没有歌单）';
+      el.plSel.appendChild(o);
+    } else {
+      for (const p of S.playlists) {
+        const o = document.createElement('option');
+        o.value = p.id;
+        o.textContent = `${p.name}（${p.files.length}）`;
+        el.plSel.appendChild(o);
+      }
+    }
+    el.plSel.value = S.activePlaylist;
+  }
+
+  function updatePlaylistUI() {
+    const show = S.tab === 'pl';
+    if (el.plSel) el.plSel.classList.toggle('is-hidden', !show);
+    if (el.plNew) el.plNew.classList.toggle('is-hidden', !show);
+    if (el.plDel) el.plDel.classList.toggle('is-hidden', !show);
+    if (show) renderPlaylistSel();
+  }
+
+  function switchTab(tab) {
+    S.tab = tab;
+    for (const b of el.libTabs.children) {
+      const on = b.dataset.tab === tab;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+    updatePlaylistUI();
+    renderLibrary();
+  }
+
+  async function newPlaylist() {
+    if (!window.SkyDialog) return;
+    const name = await SkyDialog.ask({ title: '新建歌单', message: '给歌单起个名字', placeholder: '例如：练习曲 / 睡眠歌单', okText: '创建' });
+    if (!name) return;
+    const p = { id: 'pl_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: name.slice(0, 40), files: [] };
+    S.playlists.push(p);
+    S.activePlaylist = p.id;
+    try {
+      S.settings = await sky.settings.set({ playlists: S.playlists, activePlaylist: S.activePlaylist });
+    } catch (_) {}
+    if (S.tab !== 'pl') switchTab('pl');
+    else {
+      renderPlaylistSel();
+      renderLibrary();
+    }
+    setStatus(`已新建歌单「${p.name}」`, 'ok');
+  }
+
+  async function addToPlaylist(file) {
+    if (!window.SkyDialog) return;
+    if (!S.playlists.length) {
+      await newPlaylist();
+      if (!S.playlists.length) return;
+      S.activePlaylist = S.playlists[S.playlists.length - 1].id;
+    }
+    const row = S.libAll.find((x) => x.file === file);
+    const title = row ? row.name : '';
+    const r = await SkyDialog.open({
+      title: '添加到歌单',
+      message: title ? `《${title}》` : '',
+      fields: [
+        {
+          id: 'pl',
+          type: 'select',
+          value: S.activePlaylist || S.playlists[0].id,
+          options: S.playlists.map((p) => ({ value: p.id, label: `${p.name}（${p.files.length} 首）` })),
+        },
+      ],
+      buttons: [
+        { label: '取消', value: null },
+        { label: '加入歌单', value: 'ok', kind: 'primary' },
+      ],
+    });
+    if (!r || r.button !== 'ok') return;
+    const pl = S.playlists.find((p) => p.id === r.values.pl);
+    if (!pl) return;
+    if (pl.files.includes(file)) {
+      setStatus(`已经在歌单「${pl.name}」里了`, 'ok');
+      return;
+    }
+    pl.files.push(file);
+    try {
+      S.settings = await sky.settings.set({ playlists: S.playlists });
+    } catch (_) {}
+    if (S.tab === 'pl') renderLibrary();
+    renderPlaylistSel();
+    setStatus(`已加入歌单「${pl.name}」`, 'ok');
+  }
+
+  async function removeFromPlaylist(file) {
+    const pl = currentPlaylist();
+    if (!pl) return;
+    const i = pl.files.indexOf(file);
+    if (i < 0) return;
+    pl.files.splice(i, 1);
+    try {
+      S.settings = await sky.settings.set({ playlists: S.playlists });
+    } catch (_) {}
+    renderPlaylistSel();
+    renderLibrary();
+    setStatus(`已从歌单「${pl.name}」移除`, 'ok');
+  }
+
+  function playlistMenu(btn) {
+    const pl = currentPlaylist();
+    if (!pl) return;
+    const r = btn.getBoundingClientRect();
+    showCtx(r.left, r.bottom + 4, [
+      {
+        label: '重命名歌单…',
+        run: async () => {
+          const name = await SkyDialog.ask({ title: '重命名歌单', placeholder: '歌单名称', value: pl.name, okText: '保存' });
+          if (!name) return;
+          pl.name = name.slice(0, 40);
+          try {
+            S.settings = await sky.settings.set({ playlists: S.playlists });
+          } catch (_) {}
+          renderPlaylistSel();
+          renderLibrary();
+        },
+      },
+      {
+        label: '清空歌单',
+        run: async () => {
+          if (!pl.files.length) return;
+          pl.files = [];
+          try {
+            S.settings = await sky.settings.set({ playlists: S.playlists });
+          } catch (_) {}
+          renderPlaylistSel();
+          renderLibrary();
+        },
+      },
+      {
+        label: `删除歌单「${pl.name}」`,
+        run: async () => {
+          S.playlists = S.playlists.filter((p) => p.id !== pl.id);
+          S.activePlaylist = S.playlists[0] ? S.playlists[0].id : '';
+          try {
+            S.settings = await sky.settings.set({ playlists: S.playlists, activePlaylist: S.activePlaylist });
+          } catch (_) {}
+          renderPlaylistSel();
+          renderLibrary();
+        },
+      },
+    ]);
   }
 
   /* 收藏 */
@@ -365,7 +597,7 @@
   }
 
   async function loadLibrary(dir) {
-    el.lib.innerHTML = '<div class="lib-empty"><p>正在读取曲库…</p></div>';
+    el.lib.innerHTML = '<div class="lib-empty"><p id="libLoading">正在读取曲库…</p></div>';
     const res = await sky.library.scan(dir);
     if (res.error) {
       S.libAll = [];
@@ -373,6 +605,9 @@
       return;
     }
     S.libAll = res.items;
+    // 索引缓存里已经带着每首曲子的元信息，直接灌进悬浮提示缓存，省掉逐个解析
+    tipCache.clear();
+    for (const it of res.items) if (it.meta) tipCache.set(it.file, it.meta);
     renderLibrary();
   }
 
@@ -483,10 +718,142 @@
     el.bar.setAttribute('aria-valuenow', String(Math.round(pct)));
   }
 
+  /* ── 纯播放器模式：不切光遇、不注入按键，用本地时钟调度 synth 发声 ── */
+  function localNotes() {
+    const flat = S.notesFlat || [];
+    const inst = S.instrument || 0;
+    const out = [];
+    for (let i = 0; i < flat.length; i += 3) {
+      if (inst && flat[i + 2] !== inst) continue;
+      out.push({ t: flat[i], idx: flat[i + 1] });
+    }
+    return out;
+  }
+
+  function localStopTimer() {
+    const eng = S.localEngine;
+    if (eng.timer) {
+      clearInterval(eng.timer);
+      eng.timer = 0;
+    }
+  }
+
+  function localStop() {
+    const eng = S.localEngine;
+    eng.token++;
+    localStopTimer();
+    eng.notes = [];
+    eng.ptr = 0;
+  }
+
+  function localElapsed() {
+    const eng = S.localEngine;
+    return eng.seek + (performance.now() - eng.startWall) * eng.speed;
+  }
+
+  function localPlay(seekMs) {
+    localStopTimer();
+    const eng = S.localEngine;
+    const token = ++eng.token;
+    eng.notes = localNotes();
+    eng.ptr = 0;
+    const start = Math.max(0, seekMs || 0);
+    while (eng.ptr < eng.notes.length && eng.notes[eng.ptr].t < start - 1) eng.ptr++;
+    eng.seek = start;
+    eng.speed = S.speed;
+    eng.startWall = performance.now();
+    eng.timer = setInterval(() => localTick(token), 25);
+  }
+
+  function localTick(token) {
+    const eng = S.localEngine;
+    if (eng.token !== token || S.state !== 'playing') return;
+    const now = performance.now();
+    const t = eng.seek + (now - eng.startWall) * eng.speed;
+    const hits = [];
+    while (eng.ptr < eng.notes.length && eng.notes[eng.ptr].t <= t) {
+      const n = eng.notes[eng.ptr++];
+      if (n.t >= t - 5000) hits.push(n.idx);
+    }
+    if (hits.length) onPlayerEvent({ type: 'hit', idx: hits });
+    S.lastEventT = t;
+    S.lastEventWall = now;
+    S.t = t;
+    const end = S.playableDuration || 0;
+    if (end > 0 && t >= end + 90) {
+      localStopTimer();
+      onPlayerEvent({ type: 'done' });
+    }
+  }
+
+  function localRebase() {
+    const eng = S.localEngine;
+    if (!eng.timer) return;
+    eng.seek = localElapsed();
+    eng.startWall = performance.now();
+    eng.speed = S.speed;
+  }
+
+  function localPause() {
+    const eng = S.localEngine;
+    if (!eng.timer) return;
+    eng.seek = localElapsed();
+    localStopTimer();
+  }
+
+  function localResume() {
+    const eng = S.localEngine;
+    localStopTimer();
+    const token = ++eng.token;
+    eng.startWall = performance.now();
+    eng.speed = S.speed;
+    eng.timer = setInterval(() => localTick(token), 25);
+  }
+
+  /* ── 定量停止：一遍 = 一首弹完；定时从点下播放起算 ── */
+  function armSession() {
+    S.playedCount = 0;
+    S.stopAt = S.stopAfterMin > 0 ? Date.now() + S.stopAfterMin * 60000 : 0;
+  }
+
+  function resetSession() {
+    S.stopAt = 0;
+    S.playedCount = 0;
+  }
+
+  function finishByLimit(text) {
+    S.seqToken++;
+    localStop();
+    sky.player.stop().catch(() => {});
+    S.state = 'idle';
+    S.t = 0;
+    S.lastEventT = 0;
+    S.seekRatio = null;
+    resetSession();
+    setPlayIcon(false);
+    paintActive(new Set());
+    updateBar(0);
+    setStatus(text, 'ok');
+    exitCompact();
+  }
+
   async function beginPlay(seekMs) {
     if (!S.score) {
       setStatus('先选曲目', 'error');
       return { ok: false, code: 'NO_SCORE' };
+    }
+    // 纯播放器模式：本地调度，不碰光遇
+    if (S.playerMode) {
+      S.state = 'playing';
+      S.lastEventT = seekMs || 0;
+      S.lastEventWall = performance.now();
+      S.t = seekMs || 0;
+      setPlayIcon(true);
+      setStatus('纯播放器播放中', 'playing');
+      localPlay(seekMs || 0);
+      enterCompact();
+      refreshGame();
+      return { ok: true, noteCount: S.playable || 0, duration: S.playableDuration || S.duration || 0 };
     }
     // 先切窗口，成功后再收成悬浮条；切失败就保持原样，不要把人困在悬浮条里
     setStatus('正在切到光遇…');
@@ -518,7 +885,20 @@
       setStatus('先选曲目', 'error');
       return;
     }
+    if (S.state === 'countdown') {
+      skipCountdown();
+      return;
+    }
     if (S.state === 'paused') {
+      if (S.playerMode) {
+        S.state = 'playing';
+        S.lastEventWall = performance.now();
+        localResume();
+        setPlayIcon(true);
+        setStatus('纯播放器播放中', 'playing');
+        enterCompact();
+        return;
+      }
       // 继续：先把光遇重新切到前台，成功后才收成悬浮条
       setStatus('正在切回光遇…');
       const r = await sky.player.resume();
@@ -534,6 +914,14 @@
       return;
     }
     if (S.state === 'playing') {
+      if (S.playerMode) {
+        localPause();
+        S.state = 'paused';
+        setPlayIcon(false);
+        setStatus('已暂停，可换曲或继续');
+        exitCompact();
+        return;
+      }
       await sky.player.pause();
       S.state = 'paused';
       setPlayIcon(false);
@@ -545,6 +933,7 @@
     // idle
     const seek = S.seekRatio !== null ? S.seekRatio * S.playableDuration : S.t;
     S.seekRatio = null;
+    armSession();
     if (S.countdown > 0) {
       await runCountdown(seek);
     } else {
@@ -552,7 +941,17 @@
     }
   }
 
+  function skipCountdown() {
+    if (S.state !== 'countdown') return;
+    const seek = S.cdSeek || 0;
+    S.cdToken++; // 让旧 interval 自行退出
+    el.countdown.classList.add('is-hidden');
+    S.state = 'idle';
+    beginPlay(seek);
+  }
+
   function runCountdown(seekMs) {
+    S.cdSeek = seekMs || 0;
     return new Promise((resolve) => {
       const token = ++S.cdToken;
       let n = S.countdown;
@@ -560,7 +959,7 @@
       el.countdownNum.textContent = String(n);
       S.state = 'countdown';
       const timer = setInterval(() => {
-        // 切歌 / 手动重开会自增 token，旧倒计时到此为止
+        // 切歌 / 手动重开 / 空格跳过会自增 token，旧倒计时到此为止
         if (S.cdToken !== token) {
           clearInterval(timer);
           el.countdown.classList.add('is-hidden');
@@ -574,17 +973,55 @@
         }
         clearInterval(timer);
         el.countdown.classList.add('is-hidden');
+        S.state = 'idle';
         beginPlay(seekMs).then(resolve);
       }, 1000);
     });
   }
 
+  /** 进度跳转：空闲时只移动播放头；演奏 / 暂停中从新位置重启 */
+  async function commitSeek(ms) {
+    const max = S.playableDuration || 0;
+    ms = Math.max(0, Math.min(max || ms, Number(ms) || 0));
+    S.t = ms;
+    S.lastEventT = ms;
+    S.lastEventWall = performance.now();
+    S.seekRatio = null;
+    updateBar(ms);
+    if (S.state === 'playing' || S.state === 'paused') {
+      if (S.playerMode) {
+        S.state = 'playing';
+        setPlayIcon(true);
+        setStatus('纯播放器播放中', 'playing');
+        localPlay(ms);
+        return;
+      }
+      S.switching = true;
+      try {
+        await sky.player.stop();
+        await new Promise((r) => setTimeout(r, 90));
+        if (S.stopAt && Date.now() >= S.stopAt) {
+          finishByLimit('已到定时，自动停止');
+          return;
+        }
+        await beginPlay(ms);
+      } finally {
+        S.switching = false;
+      }
+    }
+  }
+
   async function stopPlay() {
     S.seqToken++; // 手动停止：取消正在进行 / 排队中的顺序连播
+    S.cdToken++;
+    if (S.state === 'countdown') el.countdown.classList.add('is-hidden');
     await sky.player.stop();
+    localStop();
     S.state = 'idle';
     S.t = 0;
     S.lastEventT = 0;
+    S.seekRatio = null;
+    resetSession();
     setPlayIcon(false);
     paintActive(new Set());
     updateBar(0);
@@ -648,7 +1085,6 @@
         }
         if (S.seqToken !== token) return 'stale';
         if (!loaded || !S.playable) continue; // 读不了 / 这个声部没音符：跳过，往后找
-        setStatus(`顺序播放 ${i + 1}/${list.length}`, 'playing');
         const r = await beginPlay(0);
         if (S.seqToken !== token) return 'stale';
         if (r && r.ok === false) {
@@ -656,6 +1092,7 @@
           if (r.code === 'NO_GAME' || r.code === 'NO_FOCUS') return 'abort';
           continue;
         }
+        setStatus(`顺序播放 ${i + 1}/${list.length}`, 'playing');
         return 'ok';
       }
       return 'end';
@@ -691,13 +1128,13 @@
         }
         if (S.seqToken !== token) return 'stale';
         if (!loaded || !S.playable) continue; // 读不了 / 没音符：丢掉这张牌接着抽
-        setStatus(`随机播放 ${S.shufflePos}/${S.shuffleTotal}`, 'playing');
         const r = await beginPlay(0);
         if (S.seqToken !== token) return 'stale';
         if (r && r.ok === false) {
           if (r.code === 'NO_GAME' || r.code === 'NO_FOCUS') return 'abort';
           continue;
         }
+        setStatus(`随机播放 ${S.shufflePos}/${S.shuffleTotal}`, 'playing');
         return 'ok';
       }
       return 'end';
@@ -713,7 +1150,13 @@
   function behaviorFinish() {
     S.state = 'idle';
     S.t = 0;
+    S.lastEventT = 0;
+    S.lastEventWall = performance.now();
+    S.seekRatio = null;
+    localStop();
+    resetSession();
     setPlayIcon(false);
+    paintActive(new Set());
     updateBar(0);
     setStatus(S.playMode === 'seq' ? '顺序播放完成' : S.playMode === 'shuffle' ? '随机播放结束' : '完成');
     exitCompact();
@@ -727,9 +1170,23 @@
       S.t = msg.t;
     } else if (msg.type === 'done') {
       paintActive(new Set());
+      localStopTimer();
+      // 定量停止：一遍 = 一首完整弹完
+      S.playedCount++;
+      const maxPlays = S.stopAfterPlays > 0 ? S.stopAfterPlays : 0;
+      const hitPlayLimit = maxPlays > 0 && S.playedCount >= maxPlays;
+      const hitTimeLimit = !!S.stopAt && Date.now() >= S.stopAt;
+      if (hitPlayLimit || hitTimeLimit) {
+        finishByLimit(hitPlayLimit ? `已播放 ${S.playedCount} 遍，自动停止` : '已到定时，自动停止');
+        return;
+      }
       if (S.playBehavior && S.playMode === 'loop') {
+        const token = ++S.seqToken;
         setStatus('单曲循环', 'playing');
-        setTimeout(() => beginPlay(0), 320);
+        setTimeout(() => {
+          if (S.seqToken !== token) return;
+          beginPlay(0);
+        }, 320);
         return;
       }
       if (S.playBehavior && (S.playMode === 'seq' || S.playMode === 'shuffle') && S.state === 'playing') {
@@ -757,6 +1214,9 @@
       exitCompact();
     } else if (msg.type === 'stopped') {
       S.state = 'idle';
+      S.t = 0;
+      S.lastEventT = 0;
+      localStop();
       setPlayIcon(false);
       paintActive(new Set());
       updateBar(0);
@@ -778,8 +1238,13 @@
       enterCompact();
     } else if (msg.type === 'hit') {
       flashKeys(msg.idx);
-      // 试听音效：演奏时跟随发声，音量压到 30%，免得盖过游戏里的琴声
-      if (S.audioFollow) for (const idx of msg.idx) synth.play(idx, 0, 0.3);
+      if (S.playerMode) {
+        // 纯播放器模式：本地引擎触发的音，直接用当前音色发声
+        for (const idx of msg.idx) synth.play(idx, 0, 1);
+      } else if (S.audioFollow) {
+        // 试听音效：演奏时跟随发声，音量压到 30%，免得盖过游戏里的琴声
+        for (const idx of msg.idx) synth.play(idx, 0, 0.3);
+      }
     } else if (msg.type === 'focuslost') {
       setStatus('游戏窗口不在前台，已暂停', 'error');
       exitCompact();
@@ -837,11 +1302,16 @@
 
   function tick() {
     if (S.state === 'playing') {
-      const wall = performance.now();
-      const t = S.lastEventT + (wall - S.lastEventWall) * S.speed * 0.001 * 1000;
-      S.t = t;
-      updateBar(t);
-      // 琴键高亮由 worker 的 hit 事件驱动（真实发送时才亮），本地不再预测
+      // 定时停止：到点立即收手（暂停时不走这里，但时间照常流逝，继续播放后立刻触发）
+      if (S.stopAt && Date.now() >= S.stopAt) {
+        finishByLimit('已到定时，自动停止');
+      } else if (!S.barDragging) {
+        const wall = performance.now();
+        const t = S.lastEventT + (wall - S.lastEventWall) * S.speed;
+        S.t = t;
+        updateBar(t);
+      }
+      // 琴键高亮由 worker / 本地引擎的 hit 事件驱动（真实发送时才亮），本地不再预测
     }
     syncCompactBar();
     requestAnimationFrame(tick);
@@ -851,6 +1321,7 @@
     el.sheet.classList.remove('is-hidden');
     el.sheetBackdrop.classList.remove('is-hidden');
     renderKeymapEditor();
+    applySettingsToUI();
     sky.app.info().then((i) => {
       el.envVersion.textContent = `v${i.version} · Electron ${i.electron}`;
       el.envAdmin.textContent = i.admin ? '是' : '否（游戏需同为普通权限）';
@@ -1126,6 +1597,17 @@
     el.cdVal.textContent = `${S.countdown} s`;
     el.trRange.value = String(s.transpose || 0);
     el.trVal.textContent = String(s.transpose || 0);
+    if (el.libSort) el.libSort.value = S.sortMode;
+    if (el.swPlayer) setSwitch(el.swPlayer, S.playerMode);
+    if (el.stopPlays) el.stopPlays.value = String(S.stopAfterPlays);
+    if (el.stopMin) el.stopMin.value = String(S.stopAfterMin);
+    if (el.swPass) setSwitch(el.swPass, S.compactClickThrough);
+    if (el.cbPass) setSwitch(el.cbPass, S.compactClickThrough);
+    const op = Math.round((S.compactOpacity || 0.94) * 100);
+    if (el.cbOpaRange) el.cbOpaRange.value = String(op);
+    if (el.cbOpaVal) el.cbOpaVal.textContent = op + '%';
+    if (el.cbOpacity) el.cbOpacity.value = String(op);
+    if (el.cbOpacityVal) el.cbOpacityVal.textContent = op + '%';
   }
 
   /* ───────────── 更新检查 ───────────── */
@@ -1379,6 +1861,90 @@
       sky.settings.set({ compactMode: S.compactMode });
     });
 
+    // —— v1.17：纯播放器模式 / 定量停止 / 悬浮条穿透与透明度 ——
+    if (el.swPlayer) {
+      el.swPlayer.addEventListener('click', async () => {
+        if (S.state === 'playing' || S.state === 'paused' || S.state === 'countdown') await stopPlay();
+        S.playerMode = !S.playerMode;
+        setSwitch(el.swPlayer, S.playerMode);
+        sky.settings.set({ playerMode: S.playerMode });
+        refreshGame();
+        setStatus(S.playerMode ? '已开启纯播放器模式：用程序内音色播放' : '已关闭纯播放器模式', 'ok');
+      });
+    }
+    const onStopLimitChange = async () => {
+      const plays = Math.max(0, Math.min(99, Math.round(Number(el.stopPlays.value) || 0)));
+      const mins = Math.max(0, Math.min(999, Math.round(Number(el.stopMin.value) || 0)));
+      el.stopPlays.value = String(plays);
+      el.stopMin.value = String(mins);
+      const minsChanged = mins !== S.stopAfterMin;
+      S.stopAfterPlays = plays;
+      S.stopAfterMin = mins;
+      await sky.settings.set({ stopAfterPlays: plays, stopAfterMin: mins });
+      if (minsChanged && (S.state === 'playing' || S.state === 'paused' || S.state === 'countdown')) {
+        S.stopAt = mins > 0 ? Date.now() + mins * 60000 : 0;
+      }
+      behCache.key = '';
+    };
+    if (el.stopPlays) el.stopPlays.addEventListener('change', onStopLimitChange);
+    if (el.stopMin) el.stopMin.addEventListener('change', onStopLimitChange);
+    if (el.swPass) el.swPass.addEventListener('click', () => setClickThrough(!S.compactClickThrough));
+    if (el.cbOpaRange) el.cbOpaRange.addEventListener('input', () => setCompactOpacity(el.cbOpaRange.value));
+    if (el.cbGear) {
+      el.cbGear.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const hidden = el.cbPop.classList.contains('is-hidden');
+        if (!hidden) {
+          closeCbPop();
+          return;
+        }
+        // 悬浮条窗口只有 104px 高，放不下设置面板：先请主进程把窗口临时垫高
+        if (document.body.classList.contains('is-compact')) await sky.window.compactExpand(true);
+        document.body.classList.add('is-cbpop');
+        el.cbPop.classList.remove('is-hidden');
+      });
+    }
+    if (el.cbPop) {
+      el.cbPop.addEventListener('click', (e) => e.stopPropagation());
+      document.addEventListener('mousedown', (e) => {
+        if (!el.cbPop || el.cbPop.classList.contains('is-hidden')) return;
+        if (e.target.closest && (e.target.closest('#cbPop') || e.target.closest('#cbGear'))) return;
+        closeCbPop();
+      });
+    }
+    if (el.cbOpacity) el.cbOpacity.addEventListener('input', () => setCompactOpacity(el.cbOpacity.value));
+    if (el.cbPass) el.cbPass.addEventListener('click', () => setClickThrough(!S.compactClickThrough));
+    if (el.cbResetPos) {
+      el.cbResetPos.addEventListener('click', async () => {
+        await sky.window.compactReset();
+        closeCbPop();
+        setStatus('悬浮条已回到右下角', 'ok');
+      });
+    }
+    if (el.cbUnlock) {
+      el.cbUnlock.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setClickThrough(false);
+        setStatus('已解除鼠标穿透', 'ok');
+      });
+    }
+    // 鼠标穿透时事件仍会转发到页面：鼠标移到「解除穿透」小条上时临时恢复可点击
+    window.addEventListener('mousemove', (e) => {
+      if (!document.body.classList.contains('is-compact') || !S.compactClickThrough || !el.cbUnlock) return;
+      const r = el.cbUnlock.getBoundingClientRect();
+      const pad = 8;
+      const inside = e.clientX >= r.left - pad && e.clientX <= r.right + pad && e.clientY >= r.top - pad && e.clientY <= r.bottom + pad;
+      if (inside && !unlockHover) {
+        unlockHover = true;
+        sky.window.passthrough(false);
+        el.cbUnlock.classList.add('is-hot');
+      } else if (!inside && unlockHover) {
+        unlockHover = false;
+        sky.window.passthrough(true);
+        el.cbUnlock.classList.remove('is-hot');
+      }
+    });
+
     el.btnBg.addEventListener('click', async () => {
       const p = await sky.app.chooseBg();
       if (!p) return;
@@ -1424,14 +1990,25 @@
     el.libTabs.addEventListener('click', (e) => {
       const btn = e.target.closest('.lib-tab');
       if (!btn) return;
-      S.tab = btn.dataset.tab;
-      for (const b of el.libTabs.children) {
-        const on = b === btn;
-        b.classList.toggle('is-on', on);
-        b.setAttribute('aria-selected', on ? 'true' : 'false');
-      }
-      renderLibrary();
+      switchTab(btn.dataset.tab);
     });
+
+    if (el.libSort) {
+      el.libSort.addEventListener('change', () => {
+        S.sortMode = ['name', 'dur', 'bpm', 'notes'].includes(el.libSort.value) ? el.libSort.value : 'name';
+        sky.settings.set({ sortMode: S.sortMode });
+        renderLibrary();
+      });
+    }
+    if (el.plSel) {
+      el.plSel.addEventListener('change', () => {
+        S.activePlaylist = el.plSel.value;
+        sky.settings.set({ activePlaylist: S.activePlaylist });
+        renderLibrary();
+      });
+    }
+    if (el.plNew) el.plNew.addEventListener('click', () => newPlaylist());
+    if (el.plDel) el.plDel.addEventListener('click', () => playlistMenu(el.plDel));
 
     bindLibraryTooltip();
 
@@ -1469,7 +2046,7 @@
     el.btnPlay.addEventListener('click', requestPlay);
     el.btnStop.addEventListener('click', stopPlay);
 
-    // 进度条拖拽
+    // 进度条拖拽：拖动时只更新预览位置，松开后按状态跳转 / 续播
     const barSeek = (clientX) => {
       const r = el.bar.getBoundingClientRect();
       const ratio = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
@@ -1477,13 +2054,17 @@
       const ms = ratio * S.playableDuration;
       updateBar(ms);
       S.t = ms;
+      syncCompactBar();
       return ratio;
     };
 
     let dragging = false;
     el.bar.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
       dragging = true;
+      S.barDragging = true;
       barSeek(e.clientX);
+      e.preventDefault();
     });
     window.addEventListener('mousemove', (e) => {
       if (dragging) barSeek(e.clientX);
@@ -1491,11 +2072,20 @@
     window.addEventListener('mouseup', async () => {
       if (!dragging) return;
       dragging = false;
+      S.barDragging = false;
+      const ms = S.t;
+      S.seekRatio = null;
       if (S.state === 'playing' || S.state === 'paused') {
-        await sky.player.stop();
-        await beginPlay(S.t);
+        await commitSeek(ms);
       }
     });
+
+    // 倒计时期间点一下遮罩 = 立即开始
+    if (el.countdown) {
+      el.countdown.addEventListener('click', () => {
+        if (S.state === 'countdown') skipCountdown();
+      });
+    }
 
     // 速度 pill 循环切换
     el.speedPill.addEventListener('click', async () => {
@@ -1505,6 +2095,7 @@
       el.speedPill.textContent = `${S.speed.toFixed(1)}×`;
       el.speedRange.value = String(S.speed);
       el.speedVal.textContent = `${S.speed.toFixed(2)}×`;
+      if (S.localEngine && S.localEngine.timer) localRebase();
       await sky.settings.set({ speed: S.speed });
     });
 
@@ -1577,6 +2168,7 @@
       S.speed = Number(el.speedRange.value);
       el.speedVal.textContent = `${S.speed.toFixed(2)}×`;
       el.speedPill.textContent = `${S.speed.toFixed(1)}×`;
+      if (S.localEngine && S.localEngine.timer) localRebase();
       await sky.settings.set({ speed: S.speed });
     });
 
@@ -1734,21 +2326,71 @@
     applyBg();
   }
 
+  let unlockHover = false;
+
+  function setClickThrough(on) {
+    S.compactClickThrough = !!on;
+    setSwitch(el.swPass, S.compactClickThrough);
+    setSwitch(el.cbPass, S.compactClickThrough);
+    sky.settings.set({ compactClickThrough: S.compactClickThrough });
+    if (document.body.classList.contains('is-compact')) {
+      unlockHover = false;
+      sky.window.passthrough(S.compactClickThrough);
+      el.cbUnlock.classList.toggle('is-hidden', !S.compactClickThrough);
+    }
+  }
+
+  function setCompactOpacity(v) {
+    const pct = Math.max(30, Math.min(100, Math.round(Number(v) || 94)));
+    S.compactOpacity = pct / 100;
+    if (el.cbOpacity) el.cbOpacity.value = String(pct);
+    if (el.cbOpacityVal) el.cbOpacityVal.textContent = pct + '%';
+    if (el.cbOpaRange) el.cbOpaRange.value = String(pct);
+    if (el.cbOpaVal) el.cbOpaVal.textContent = pct + '%';
+    sky.window.opacity(pct / 100);
+  }
+
+  function closeCbPop() {
+    if (!el.cbPop || el.cbPop.classList.contains('is-hidden')) return;
+    el.cbPop.classList.add('is-hidden');
+    document.body.classList.remove('is-cbpop');
+    if (document.body.classList.contains('is-compact')) sky.window.compactExpand(false);
+  }
+
   function enterCompact() {
     closeModePop();
+    closeCbPop();
     if (!S.compactMode) return;
     document.body.classList.add('is-compact');
-    sky.window.compact(true);
+    sky.window.compact(true).then(() => {
+      if (!document.body.classList.contains('is-compact')) return;
+      if (S.compactClickThrough) {
+        sky.window.passthrough(true);
+        el.cbUnlock.classList.remove('is-hidden');
+      } else {
+        el.cbUnlock.classList.add('is-hidden');
+      }
+    });
   }
 
   function exitCompact() {
+    closeCbPop();
+    unlockHover = false;
+    if (el.cbPop) el.cbPop.classList.add('is-hidden');
+    if (el.cbUnlock) el.cbUnlock.classList.add('is-hidden');
     if (!document.body.classList.contains('is-compact')) return;
     document.body.classList.remove('is-compact');
+    sky.window.passthrough(false);
     sky.window.compact(false);
   }
 
   /* ───────────── 光遇连接状态 ───────────── */
   async function refreshGame() {
+    if (S.playerMode) {
+      el.gameDot.className = 'dot is-on';
+      el.gameText.textContent = '纯播放器模式 · 不切换光遇，用程序内音色播放';
+      return;
+    }
     let g = null;
     try {
       g = await sky.game.status();
@@ -1788,6 +2430,22 @@
     S.seqToken++; // 手动切歌：取消排队中的顺序连播
     S.switching = true;
     try {
+      if (S.playerMode) {
+        const wasPaused = S.state === 'paused';
+        const ok = await openScore(list[next].file, { keepPlay: true });
+        if (!ok) return;
+        await beginPlay(0);
+        S.state = 'playing';
+        S.t = 0;
+        if (wasPaused) {
+          localPause();
+          S.state = 'paused';
+          setPlayIcon(false);
+          setStatus('已暂停，可换曲或继续');
+          exitCompact();
+        }
+        return;
+      }
       // 先把光遇切回前台，避免残留按键打到本程序自己的琴键上
       const f = await sky.game.focus();
       if (!f || f.ok === false) {
@@ -1836,8 +2494,11 @@
     if (!el.cbName) return;
     const total = S.playableDuration || S.duration || 0;
     el.cbName.textContent = S.score ? S.score.name : '未选择曲目';
-    el.cbTime.textContent = `${fmtTime(S.t || 0)} / ${fmtTime(total)}`;
-    el.cbFill.style.width = total ? `${Math.min(100, (S.t / total) * 100)}%` : '0%';
+    el.cbName.title = S.score ? S.score.name : '';
+    const cur = Math.max(0, Math.min(total, S.t || 0));
+    const left = Math.max(0, total - cur);
+    el.cbTime.textContent = `${fmtTime(cur)} / ${fmtTime(total)} · 残 ${fmtTime(left)}`;
+    el.cbFill.style.width = total ? `${Math.min(100, (cur / total) * 100)}%` : '0%';
     const playing = S.state === 'playing';
     el.cbIcoPlay.classList.toggle('is-hidden', playing);
     el.cbIcoPause.classList.toggle('is-hidden', !playing);
@@ -1847,6 +2508,17 @@
       el.cbSeq.textContent = pos;
       el.cbSeq.classList.toggle('is-hidden', !pos);
       if (el.cbSeqDot) el.cbSeqDot.classList.toggle('is-hidden', !pos);
+    }
+    if (el.cbTimer) {
+      let txt = '';
+      const active = S.state === 'playing' || S.state === 'paused' || S.state === 'countdown';
+      if (active) {
+        if (S.stopAt) txt = `定时剩 ${fmtTime(Math.max(0, S.stopAt - Date.now()))}`;
+        else if (S.stopAfterPlays > 0) txt = `第 ${Math.min(S.playedCount + 1, S.stopAfterPlays)}/${S.stopAfterPlays} 遍`;
+      }
+      el.cbTimer.textContent = txt;
+      el.cbTimer.classList.toggle('is-hidden', !txt);
+      if (el.cbTimerDot) el.cbTimerDot.classList.toggle('is-hidden', !txt);
     }
   }
 
@@ -1862,13 +2534,35 @@
 
     if (e.code === 'Space') {
       e.preventDefault();
-      requestPlay();
+      if (S.state === 'countdown') skipCountdown();
+      else requestPlay();
       return;
     }
     if (e.key === 'Escape') {
       if (S.state !== 'idle') {
         e.preventDefault();
         stopPlay();
+      }
+      return;
+    }
+    // 左右方向键 ±1 秒跳转进度
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      if (S.score && S.notesFlat) {
+        e.preventDefault();
+        if (e.repeat) return;
+        const delta = e.key === 'ArrowRight' ? 1000 : -1000;
+        const max = S.playableDuration || 0;
+        const target = Math.max(0, Math.min(max, (S.t || 0) + delta));
+        if (S.state === 'idle') {
+          S.t = target;
+          S.lastEventT = target;
+          S.lastEventWall = performance.now();
+          S.seekRatio = null;
+          updateBar(target);
+          syncCompactBar();
+        } else if (S.state === 'playing' || S.state === 'paused') {
+          commitSeek(target);
+        }
       }
       return;
     }
@@ -1931,6 +2625,103 @@
     bindHotkeyButton(el.hkNext, 'next');
 
     bindLibraryCtx();
+
+    if (el.btnTranscribe) {
+      el.btnTranscribe.addEventListener('click', () => {
+        if (!window.Transcriber) {
+          setStatus('转谱模块未加载', 'error');
+          return;
+        }
+        if (S.state === 'playing' || S.state === 'paused' || S.state === 'countdown') stopPlay();
+        window.Transcriber.open();
+      });
+    }
+
+    bindDropUI();
+    if (sky.library && typeof sky.library.onProgress === 'function') {
+      sky.library.onProgress((p) => {
+        if (p && p.parsing && p.total > 0) {
+          const ld = document.getElementById('libLoading');
+          if (ld) ld.textContent = `正在建立索引 ${p.done}/${p.total}…`;
+        }
+      });
+    }
+  }
+
+  /* ───────────── 拖拽导入（曲谱 JSON / MIDI / 文件夹） ───────────── */
+  function bindDropUI() {
+    let depth = 0;
+    window.addEventListener('dragenter', (e) => {
+      if (document.body.classList.contains('is-compact')) return;
+      if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
+      depth++;
+      document.body.classList.add('is-dropping');
+    });
+    window.addEventListener('dragover', (e) => {
+      if (document.body.classList.contains('is-compact')) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    });
+    window.addEventListener('dragleave', (e) => {
+      if (document.body.classList.contains('is-compact')) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) document.body.classList.remove('is-dropping');
+    });
+    window.addEventListener('drop', async (e) => {
+      depth = 0;
+      document.body.classList.remove('is-dropping');
+      if (document.body.classList.contains('is-compact')) return;
+      e.preventDefault();
+      const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+      if (!files.length) return;
+      const paths = [];
+      for (const f of files) {
+        const p = sky.app.pathForFile ? sky.app.pathForFile(f) : (f.path || '');
+        if (p) paths.push(p);
+      }
+      if (!paths.length) {
+        setStatus('无法读取拖入文件的路径', 'error');
+        return;
+      }
+      setStatus('正在处理拖入的文件…', 'playing');
+      let res = null;
+      try {
+        res = await sky.library.dropPaths(paths);
+      } catch (err) {
+        setStatus('拖入处理失败：' + ((err && err.message) || err), 'error');
+        return;
+      }
+      if (!res || !res.ok) {
+        setStatus('拖入失败：' + ((res && res.error) || '未知原因'), 'error');
+        return;
+      }
+      let handled = false;
+      if (res.dir) {
+        S.libraryDir = res.dir;
+        await loadLibrary();
+        handled = true;
+      }
+      if (res.imported > 0) {
+        await loadLibrary();
+        handled = true;
+      }
+      if (res.midi && res.midi.length && window.ScoreEditor && window.ScoreEditor.importMidi) {
+        if (S.state === 'playing' || S.state === 'paused' || S.state === 'countdown') await stopPlay();
+        await window.ScoreEditor.importMidi(res.midi[0]);
+        handled = true;
+      }
+      const parts = [];
+      if (res.dir) parts.push('曲库目录已切换');
+      if (res.imported > 0) parts.push(`导入 ${res.imported} 首曲谱`);
+      if (res.skipped > 0) parts.push(`跳过 ${res.skipped} 首重复`);
+      if (res.midi && res.midi.length) parts.push(`打开 MIDI ${res.midi.length} 个`);
+      if (!handled) {
+        const msg = res.error || '仅支持拖入 .json 曲谱、.mid/.midi 文件或曲库文件夹';
+        setStatus(msg, 'error');
+      } else {
+        setStatus(parts.join(' · ') || '已处理拖入文件', 'ok');
+      }
+    });
   }
 
   /* ───────────── 编辑已有曲谱 ───────────── */
@@ -1998,18 +2789,46 @@
   function bindLibraryCtx() {
     el.lib.addEventListener('contextmenu', (e) => {
       const row = e.target.closest('.lib-item');
-      if (!row || !row.dataset.file) return;
+      if (!row || !row.dataset.file) {
+        e.preventDefault();
+        showCtx(e.clientX, e.clientY, [
+          { label: '导入分享码…', run: () => appImportShare() },
+          { label: '新建歌单…', run: () => newPlaylist() },
+        ]);
+        return;
+      }
       e.preventDefault();
       const file = row.dataset.file;
-      const nm = row.querySelector('.lib-name');
-      const label = nm ? nm.textContent : '';
-      showCtx(e.clientX, e.clientY, [
+      const items = [
         { label: '播放', run: () => openScore(file) },
         { label: '练习', run: async () => { await openScore(file); if (el.btnPractice) el.btnPractice.click(); } },
         { label: '编辑曲谱', run: () => editFile(file) },
-        { label: S.favorites.includes(file) ? '取消收藏' : '收藏', run: () => toggleFav(file) },
-      ]);
+        { label: '添加到歌单…', run: () => addToPlaylist(file) },
+      ];
+      if (S.tab === 'pl') items.push({ label: '从当前歌单移除', run: () => removeFromPlaylist(file) });
+      items.push({ label: S.favorites.includes(file) ? '取消收藏' : '收藏', run: () => toggleFav(file) });
+      items.push({ label: '导入分享码…', run: () => appImportShare() });
+      showCtx(e.clientX, e.clientY, items);
     });
+  }
+
+  async function appImportShare() {
+    if (!window.SkyDialog) {
+      setStatus('弹窗模块未加载', 'error');
+      return;
+    }
+    const code = await SkyDialog.askShareCode();
+    if (!code) return;
+    try {
+      const sc = await ShareCode.decode(code);
+      if (S.state === 'playing' || S.state === 'paused' || S.state === 'countdown') await stopPlay();
+      const flat = [];
+      for (const n of sc.notes) flat.push(n.t, n.idx, 1);
+      const n = window.ScoreEditor.openFromScore({ name: sc.name, author: sc.author, bpm: sc.bpm, file: '' }, flat, S.settings.keymap);
+      setStatus(`已导入分享码《${sc.name}》· ${n} 个音符，可直接保存到曲库`, 'ok');
+    } catch (e) {
+      setStatus('分享码无效：' + ((e && e.message) || e), 'error');
+    }
   }
 
   /* ───────────── 公告 ───────────── */
@@ -2130,11 +2949,32 @@
     S.bgDim = S.settings.bgDim == null ? 55 : S.settings.bgDim;
     S.favorites = Array.isArray(S.settings.favorites) ? S.settings.favorites.slice() : [];
     S.recent = Array.isArray(S.settings.recent) ? S.settings.recent.slice() : [];
+    // v1.17：排序 / 歌单 / 悬浮条 / 定量停止 / 纯播放器
+    S.sortMode = ['name', 'dur', 'bpm', 'notes'].includes(S.settings.sortMode) ? S.settings.sortMode : 'name';
+    S.playlists = Array.isArray(S.settings.playlists)
+      ? S.settings.playlists
+          .filter((p) => p && p.id && Array.isArray(p.files))
+          .map((p) => ({ id: String(p.id), name: String(p.name || '未命名歌单'), files: p.files.map(String) }))
+      : [];
+    S.activePlaylist = S.settings.activePlaylist || (S.playlists[0] ? S.playlists[0].id : '');
+    if (S.activePlaylist && !S.playlists.some((p) => p.id === S.activePlaylist)) {
+      S.activePlaylist = S.playlists[0] ? S.playlists[0].id : '';
+    }
+    const opa = Number(S.settings.compactOpacity);
+    S.compactOpacity = Number.isFinite(opa) ? Math.min(1, Math.max(0.3, opa)) : 0.94;
+    S.compactClickThrough = !!S.settings.compactClickThrough;
+    S.playerMode = !!S.settings.playerMode;
+    S.stopAfterPlays = Math.max(0, Math.min(99, Math.round(Number(S.settings.stopAfterPlays) || 0)));
+    S.stopAfterMin = Math.max(0, Math.min(999, Math.round(Number(S.settings.stopAfterMin) || 0)));
+    S.stopAt = 0;
+    S.playedCount = 0;
     synth.setTimbre(S.timbre);
     applyAppearance();
 
     renderKeyboard();
     renderKeymapEditor();
+    renderPlaylistSel();
+    updatePlaylistUI();
     applySettingsToUI();
     bind();
     bindUpdate();
@@ -2167,6 +3007,22 @@
     exitCompact,
     enterCompact,
     showNotice,
-    dismissNotice
+    dismissNotice,
+    commitSeek,
+    skipCountdown,
+    switchTab,
+    sortLibrary,
+    newPlaylist,
+    addToPlaylist,
+    removeFromPlaylist,
+    setClickThrough,
+    setCompactOpacity,
+    localPlay,
+    localStop,
+    finishByLimit,
+    appImportShare,
+    reloadLibrary: loadLibrary,
+    transcribe: () => window.Transcriber,
+    editorModule: () => window.ScoreEditor
   };
 })();

@@ -1,12 +1,12 @@
 {
-  "version": "1.16.0",
-  "updatedAt": "2026-12-18T08:51:37.872Z",
-  "notes": "### 新增\n\n- **播放行为三选一**：一首弹完后怎么办统一由「播放行为」决定——**单曲循环**（同一首从头再弹）、**顺序播放**（接当前列表下一首）、**随机播放**（当前列表打乱抽放，一轮放完自动重洗，不会连续抽到刚放的那首）。\n- **播放条上弹菜单**：点播放条右侧的药丸即可展开——顶部是「启用播放行为」总开关，下面直接点选三种玩法；关闭时药丸显示「弹完即停」，开启时变白底并显示当前玩法名。点菜单外或按 Esc 收起。\n- 设置 › 播放行为 同步改为「启用播放行为」总开关 + 三段单选（单曲循环 / 顺序播放 / 随机播放），与播放条药丸、上弹菜单三处状态实时同步。\n- 悬浮条提示行按模式显示进度：`单曲循环`、`顺序 399/1588`、`随机 2/1588`（一轮随机放完自动重洗后重新计数）。\n\n### 调整\n\n- 原来的「循环播放」「顺序播放」两个独立开关合并为「启用播放行为 + 模式」：旧配置启动时自动迁移——开过循环 → 单曲循环；否则开过顺序 → 顺序播放；都没开则保持关闭。\n\n### 其它\n\n- 切换播放行为时作废已洗好的随机牌堆；手动停止、切歌（含快捷键、点列表换曲）照旧立即打断自动接续。",
+  "version": "1.17.0",
+  "updatedAt": "2026-12-20T17:04:09.820Z",
+  "notes": "### 新增\n\n- **曲库索引缓存**：首轮扫描把每首曲谱的曲名 / 作者 / BPM / 时长 / 音符数 / 声部写进 `library-index.json`，之后只按修改时间和大小比对，未改动的文件不再重新解析；启动加载进度实时显示「正在建立索引 x/y」，千首曲库二次扫描约 50ms。\n- **曲库排序与歌单**：侧栏新增「按名称 / 按时长 / 按 BPM / 按音符数」排序；新增「歌单」分组——可新建、重命名、清空、删除歌单，在曲目右键菜单里「添加到歌单… / 从当前歌单移除」，歌单里没有的曲目自动跳过。拖拽导入：把曲谱 `.json`、`.mid / .midi` 或整个文件夹拖进窗口即可导入曲库 / 切换曲库目录 / 直接进编辑器。\n- **进度跳转**：播放条支持拖拽跳转（拖动时只预览，松开后按当前状态续播 / 暂停重启）；空闲时 `← / →` 每次 ±1 秒移动播放头，播放或暂停中则跳转后继续；倒计时期间按 `空格` 或点击遮罩可立即开始。\n- **悬浮条增强**：悬浮条可按住顶部拖动并记住位置（位置失效自动回右下角）；显示「曲名 + 已播 / 总时长 + 剩余时间」；右上角 `⋯` 可调透明度（30%–100%）、切换鼠标穿透、重置位置；开启穿透后左下角有「解除穿透」小条，鼠标移上去临时恢复可点。\n- **音频 / 视频转曲谱**：工具栏新增「转谱」，支持 mp3 / wav / flac / ogg / m4a / aac 与 mp4 / mov / webm 等视频（视频会从头播放抓音，最长 8 分钟）。先检测起音，再在光遇 15 个音里匹配音高，按 BPM（自动估计或手动指定）量化到 1/16 拍，支持单音旋律与最多双音；结果可一键在编辑器里打开微调。\n- **MIDI 导入导出**：编辑器「导出 → 导出 MIDI 文件…」按当前 BPM",
   "files": [
     {
       "path": "package.json",
       "size": 598,
-      "sha1": "2817ebd8182b2ebe6c3b8d7f70f40fc2ac58d2fe"
+      "sha1": "fdfe47c58a32ee48078d7fcc0284203fa93c819e"
     },
     {
       "path": "src/main/film.js",
@@ -20,13 +20,18 @@
     },
     {
       "path": "src/main/main.js",
-      "size": 55102,
-      "sha1": "b7f9b47dfd033041dac38da348d446da3910a68f"
+      "size": 69018,
+      "sha1": "004bf72641266f10dd744e39ac51dd8e2e71697a"
+    },
+    {
+      "path": "src/main/midi.js",
+      "size": 9448,
+      "sha1": "56f7fca00630b601e0c0fd84fe88ca6b3d9089f8"
     },
     {
       "path": "src/main/parser.js",
-      "size": 5447,
-      "sha1": "9336d50acfd5ffbb8f7044f1181eabc9b1ca71f7"
+      "size": 5580,
+      "sha1": "85e6524a85f2be5a039ab9db211590acfe2cfbc9"
     },
     {
       "path": "src/main/player-worker.js",
@@ -50,28 +55,38 @@
     },
     {
       "path": "src/preload/preload.js",
-      "size": 2524,
-      "sha1": "7d916aeea425b4092c8a52166ac6ddcb2b172e68"
+      "size": 3419,
+      "sha1": "8637399fa3d007d6dc3472d0be817edf47619039"
     },
     {
       "path": "src/renderer/app.js",
-      "size": 73091,
-      "sha1": "4a7fd14226e4c2708efc43e3df9f5c052bc5cba7"
+      "size": 104479,
+      "sha1": "aeaf9c4936e88bdf4b1b6eb24440c3aff6d15f13"
+    },
+    {
+      "path": "src/renderer/audio-analyze.js",
+      "size": 11188,
+      "sha1": "4e6bdea508b768caab5bc5e3a713ee690398c93c"
+    },
+    {
+      "path": "src/renderer/dialog.js",
+      "size": 7060,
+      "sha1": "80a4b6667f1e960538e21fef8c31523f140dee2c"
     },
     {
       "path": "src/renderer/editor.js",
-      "size": 30204,
-      "sha1": "a3d0bae72643941aec88bfa826e258229b70754e"
+      "size": 38400,
+      "sha1": "bccf22b47e1d0e39bfa1db9b09b15550029a1181"
     },
     {
       "path": "src/renderer/index.html",
-      "size": 20655,
-      "sha1": "986d5c8f5468d3a6bdfb0897695b2f85226d699e"
+      "size": 24774,
+      "sha1": "820e7f0d4888abd769ed315fe72fc621dbfab5f2"
     },
     {
       "path": "src/renderer/practice.js",
-      "size": 18794,
-      "sha1": "4df2eea299d360b7b3acad463150d384b9357570"
+      "size": 19058,
+      "sha1": "71bbf7580b1e5fcba6eec259ade40b8c43ea680c"
     },
     {
       "path": "src/renderer/recorder.js",
@@ -79,14 +94,24 @@
       "sha1": "8c409a498d13b5444fb612a75c311406c844fca5"
     },
     {
+      "path": "src/renderer/sharecode.js",
+      "size": 4809,
+      "sha1": "fbf357b5c9c617774288ab7534ea8697e35b7311"
+    },
+    {
       "path": "src/renderer/styles.css",
-      "size": 64680,
-      "sha1": "bfd7f2cdcc5e017979044b22f3d5466efc809bf0"
+      "size": 76353,
+      "sha1": "4be11861585bdf668abd1a8bf54adeee9ee46a10"
     },
     {
       "path": "src/renderer/synth.js",
-      "size": 2993,
-      "sha1": "513886377c81ee12758f2f5f508f0b10acf848d7"
+      "size": 3554,
+      "sha1": "3a910b5d63cd5dc9908e174469b5422414e8b2a0"
+    },
+    {
+      "path": "src/renderer/transcribe.js",
+      "size": 14948,
+      "sha1": "7d3a1202b93e0bc27e9b75e0647cf022bbb56681"
     }
   ]
 }

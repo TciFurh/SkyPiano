@@ -187,7 +187,8 @@ window.ScoreEditor = (() => {
       '  <label class="ed-bpm">BPM <input class="ed-input ed-input--num" id="edBpm" type="number" min="30" max="300" value="120" /></label>',
       '  <span class="ed-spacer"></span>',
       '  <button class="mini-btn" id="edSave">保存</button>',
-      '  <button class="mini-btn" id="edExport">导出曲谱</button>',
+      '  <button class="mini-btn" id="edImport" aria-haspopup="menu">导入 ▾</button>',
+      '  <button class="mini-btn" id="edExport" aria-haspopup="menu">导出 ▾</button>',
       '  <button class="icon-btn" id="edClose" aria-label="关闭">',
       '    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
       '  </button>',
@@ -212,7 +213,16 @@ window.ScoreEditor = (() => {
       '    <button class="mini-btn" id="edZoomIn">放大</button>',
       '  </div>',
       '</div>',
-      '<p class="ed-tip">左键加/删音符 · 拖拽空白移动播放头 · 右键框选 · Ctrl+C/X/V 复制剪切粘贴 · Delete 删除选区 · 空格拖动平移 · 滚轮缩放 · Ctrl+Z 撤销</p>'
+      '<p class="ed-tip">左键加/删音符 · 拖拽空白移动播放头 · 右键框选 · Ctrl+C/X/V 复制剪切粘贴 · Delete 删除选区 · 空格拖动平移 · 滚轮缩放 · Ctrl+Z 撤销</p>',
+      '<div class="ed-menu is-hidden" id="edMenuImport" role="menu">',
+      '  <button class="ed-menu-item" data-act="import-midi" role="menuitem">导入 MIDI 文件…</button>',
+      '  <button class="ed-menu-item" data-act="import-share" role="menuitem">导入分享码…</button>',
+      '</div>',
+      '<div class="ed-menu is-hidden" id="edMenuExport" role="menu">',
+      '  <button class="ed-menu-item" data-act="export-json" role="menuitem">导出曲谱 JSON（另存为）</button>',
+      '  <button class="ed-menu-item" data-act="export-midi" role="menuitem">导出 MIDI 文件…</button>',
+      '  <button class="ed-menu-item" data-act="export-share" role="menuitem">生成分享码…</button>',
+      '</div>',
     ].join('');
     document.body.appendChild(layer);
 
@@ -222,7 +232,8 @@ window.ScoreEditor = (() => {
     els = {
       play: $('edPlay'), icoPlay: $('edIcoPlay'), icoPause: $('edIcoPause'), rew: $('edRew'),
       sig: $('edSig'), name: $('edName'), author: $('edAuthor'), bpm: $('edBpm'),
-      save: $('edSave'), export: $('edExport'), close: $('edClose'),
+      save: $('edSave'), export: $('edExport'), importBtn: $('edImport'), close: $('edClose'),
+      menuImport: $('edMenuImport'), menuExport: $('edMenuExport'),
       len: $('edLen'), size: $('edSize'), grid: $('edGrid'), bpmInfo: $('edBpmInfo'), time: $('edTime'),
       keys: $('edKeys'),
       undo: $('edUndo'), copy: $('edCopy'), paste: $('edPaste'), clear: $('edClear'), loop: $('edLoop'),
@@ -256,7 +267,27 @@ window.ScoreEditor = (() => {
     els.zoomIn.addEventListener('click', () => { ed.span = Math.max(1500, ed.span * 0.7); draw(); });
     els.zoomOut.addEventListener('click', () => { ed.span = Math.min(40000, ed.span * 1.4); draw(); });
     els.save.addEventListener('click', () => doSave(false));
-    els.export.addEventListener('click', () => doSave(true));
+    if (els.export) els.export.addEventListener('click', (e) => { e.stopPropagation(); toggleEdMenu(els.export, els.menuExport); });
+    if (els.importBtn) els.importBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleEdMenu(els.importBtn, els.menuImport); });
+    const onMenu = (e) => {
+      const item = e.target.closest('.ed-menu-item');
+      if (!item) return;
+      closeEdMenu();
+      const act = item.dataset.act;
+      if (act === 'export-json') doSave(true);
+      else if (act === 'export-midi') exportMidi();
+      else if (act === 'export-share') exportShare();
+      else if (act === 'import-midi') importMidi();
+      else if (act === 'import-share') importShare();
+    };
+    if (els.menuImport) els.menuImport.addEventListener('click', onMenu);
+    if (els.menuExport) els.menuExport.addEventListener('click', onMenu);
+    document.addEventListener('mousedown', (e) => {
+      if (!openMenu) return;
+      if (openMenu.contains(e.target)) return;
+      if ((els.export && els.export.contains(e.target)) || (els.importBtn && els.importBtn.contains(e.target))) return;
+      closeEdMenu();
+    });
     els.name.addEventListener('input', () => { ed.name = els.name.value; ed.dirty = true; });
     els.author.addEventListener('input', () => { ed.author = els.author.value; ed.dirty = true; });
     els.bpm.addEventListener('input', () => {
@@ -530,15 +561,27 @@ window.ScoreEditor = (() => {
       ctx.lineWidth = 1;
     }
 
-    // 左侧键名
+    // 左侧键名 + 音名简谱
     ctx.font = '9px -apple-system, "Segoe UI", sans-serif';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
+    const showNote = rh >= 19 && typeof skyNoteInfo === 'function';
     for (let r = 0; r < ROWS; r++) {
       const key = (ed.keymap[r] || '').toUpperCase();
       if (!key) continue;
-      ctx.fillStyle = 'rgba(255,255,255,0.34)';
-      ctx.fillText(key, PAD_L - 8, r * rh + rh / 2);
+      const cy = r * rh + rh / 2;
+      if (showNote) {
+        ctx.fillStyle = 'rgba(255,255,255,0.42)';
+        ctx.fillText(key, PAD_L - 8, cy - 4.5);
+        const info = skyNoteInfo(r);
+        ctx.font = '7px -apple-system, "Segoe UI", sans-serif';
+        ctx.fillStyle = 'rgba(255,255,255,0.26)';
+        ctx.fillText(`${info.name} ${info.jp}`, PAD_L - 8, cy + 5.5);
+        ctx.font = '9px -apple-system, "Segoe UI", sans-serif';
+      } else {
+        ctx.fillStyle = 'rgba(255,255,255,0.34)';
+        ctx.fillText(key, PAD_L - 8, cy);
+      }
     }
     ctx.textAlign = 'left';
   }
@@ -610,6 +653,152 @@ window.ScoreEditor = (() => {
     rafId = requestAnimationFrame(stepPlay);
   }
 
+  let openMenu = null;
+  function closeEdMenu() {
+    if (els && els.menuImport) els.menuImport.classList.add('is-hidden');
+    if (els && els.menuExport) els.menuExport.classList.add('is-hidden');
+    openMenu = null;
+  }
+  function toggleEdMenu(btn, menu) {
+    if (!btn || !menu) return;
+    const was = openMenu === menu;
+    closeEdMenu();
+    if (was) return;
+    menu.classList.remove('is-hidden');
+    menu.style.position = 'fixed';
+    menu.style.left = '0px';
+    menu.style.top = '0px';
+    const br = btn.getBoundingClientRect();
+    const mr = menu.getBoundingClientRect();
+    menu.style.left = Math.round(Math.max(8, Math.min(window.innerWidth - mr.width - 8, br.right - mr.width))) + 'px';
+    menu.style.top = Math.round(br.bottom + 6) + 'px';
+    openMenu = menu;
+  }
+
+  /* ───────── MIDI / 分享码 ───────── */
+  async function exportMidi() {
+    if (!ed.notes.length) { toast('还没有音符'); return; }
+    if (ed.playing) stopPlay();
+    const name = (els.name.value || '').trim() || '新曲谱';
+    let res;
+    try {
+      res = await sky.score.exportMidi({ notes: ed.notes.map((n) => ({ t: n.t, idx: n.idx })), bpm: ed.bpm, name });
+    } catch (e) {
+      res = { ok: false, error: String((e && e.message) || e) };
+    }
+    if (res && res.ok) toast(`已导出 MIDI · ${res.noteCount} 个音符`);
+    else if (res && !res.canceled) toast('导出失败：' + (res.error || '未知错误'));
+  }
+
+  async function exportShare() {
+    if (!ed.notes.length) { toast('还没有音符'); return; }
+    if (ed.playing) stopPlay();
+    try {
+      const code = await ShareCode.encode({
+        name: (els.name.value || '').trim() || '未命名曲谱',
+        author: (els.author.value || '').trim(),
+        bpm: ed.bpm,
+        notes: ed.notes,
+      });
+      await SkyDialog.showCode({
+        title: '曲谱分享码',
+        code,
+        tip: `已生成 ${code.length} 字符的分享码，复制发给好友；在曲库右键「导入分享码…」或这里「导入 → 导入分享码…」粘贴即可还原。`,
+      });
+    } catch (e) {
+      toast('生成失败：' + ((e && e.message) || e));
+    }
+  }
+
+  async function importMidi(file) {
+    let res;
+    try {
+      res = await sky.score.importMidi(file || undefined);
+    } catch (e) {
+      res = { ok: false, error: String((e && e.message) || e) };
+    }
+    if (!res || !res.ok) {
+      if (res && !res.canceled) toast('导入失败：' + (res.error || '未知错误'));
+      return;
+    }
+    const done = await loadExternal({ name: res.name, author: '', bpm: res.bpm, notes: res.notes });
+    if (!done) return;
+    toast(`已导入 MIDI：${res.mapped} 个音 · 整体移调 ${res.shift >= 0 ? '+' : ''}${res.shift} 半音` + (res.dropped ? ` · 丢弃 ${res.dropped} 个键外音` : ''));
+  }
+
+  async function importShare() {
+    if (!window.SkyDialog) return;
+    const code = await SkyDialog.askShareCode();
+    if (!code) return;
+    try {
+      const sc = await ShareCode.decode(code);
+      const done = await loadExternal(sc);
+      if (done) toast(`已导入分享码：《${sc.name}》${sc.notes.length} 个音符`);
+    } catch (e) {
+      toast('分享码无效：' + ((e && e.message) || e));
+    }
+  }
+
+  /** 外部来源（MIDI / 分享码）载入编辑器；有未保存内容时先确认 */
+  async function loadExternal({ name, author, bpm, notes }) {
+    if (!notes || !notes.length) { toast('没有可用的音符'); return false; }
+    if (open_ && ed.dirty && ed.notes.length) {
+      let r = null;
+      try {
+        r = await sky.app.confirm({
+          type: 'warning',
+          title: '替换当前曲谱',
+          message: '当前曲谱还有未保存的修改，导入会替换编辑器里的内容',
+          detail: '',
+          buttons: ['继续导入', '取消'],
+          defaultId: 1,
+          cancelId: 1,
+        });
+      } catch (_) {
+        r = { index: 1 };
+      }
+      if (!r || r.index !== 0) return false;
+    }
+    stopPlay();
+    ed.file = '';
+    ed.name = name || '';
+    ed.author = author || '';
+    ed.bpm = Math.max(30, Math.min(300, Number(bpm) || 120));
+    const s = snapMs();
+    const seen = new Set();
+    const list = [];
+    for (const n of notes) {
+      const t = Math.round(Math.max(0, Number(n.t) || 0) / s) * s;
+      const idx = Math.round(Number(n.idx));
+      if (!Number.isFinite(t) || !(idx >= 0 && idx <= 14)) continue;
+      const key = t + ':' + idx;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push({ t, idx });
+    }
+    if (!list.length) { toast('没有可用的音符'); return false; }
+    list.sort((a, b) => a.t - b.t);
+    ed.notes = list;
+    ed.selStart = -1;
+    ed.selEnd = -1;
+    ed.history.length = 0;
+    ed.playhead = 0;
+    ed.scrollT = 0;
+    let last = 0;
+    for (const n of list) if (n.t > last) last = n.t;
+    ed.span = Math.max(6000, Math.min(15000, (last || 9000) * 0.22));
+    els.name.value = ed.name;
+    els.author.value = ed.author;
+    els.bpm.value = String(ed.bpm);
+    els.bpmInfo.textContent = String(ed.bpm);
+    els.save.textContent = '保存副本';
+    ed.dirty = true;
+    renderKeys();
+    changed();
+    draw();
+    return true;
+  }
+
   /* ───────── 琴键 ───────── */
   function renderKeys() {
     const frag = document.createDocumentFragment();
@@ -617,7 +806,12 @@ window.ScoreEditor = (() => {
       const b = document.createElement('button');
       b.className = 'ed-key';
       b.dataset.idx = String(i);
-      b.innerHTML = `<span class="ed-key-char">${ed.keymap[i] || '—'}</span><span class="ed-key-num">${i + 1}</span>`;
+      let noteHtml = '';
+      if (typeof skyNoteInfo === 'function') {
+        const info = skyNoteInfo(i);
+        noteHtml = `<span class="ed-key-note" title="音名 ${info.name} · 简谱 ${info.jp}">${info.name} · ${info.jp}</span>`;
+      }
+      b.innerHTML = `<span class="ed-key-char">${ed.keymap[i] || '—'}</span><span class="ed-key-num">${i + 1}</span>${noteHtml}`;
       b.addEventListener('click', () => hit(i));
       frag.appendChild(b);
     }
@@ -726,6 +920,10 @@ window.ScoreEditor = (() => {
     if (!open_) return;
     if (e.key === 'Escape') {
       e.preventDefault();
+      if (openMenu) {
+        closeEdMenu();
+        return;
+      }
       close();
       return;
     }
@@ -780,6 +978,7 @@ window.ScoreEditor = (() => {
   /* ───────── 开关 ───────── */
   function resetCommon() {
     try { if (window.__sky && window.__sky.exitCompact) window.__sky.exitCompact(); } catch (_) {}
+    closeEdMenu();
     ed.playhead = 0;
     ed.scrollT = 0;
     ed.span = 9000;
@@ -912,6 +1111,7 @@ window.ScoreEditor = (() => {
   function doClose() {
     open_ = false;
     ed.closing = false;
+    closeEdMenu();
     stopPlay();
     document.removeEventListener('keydown', onKeyDown, true);
     document.removeEventListener('keyup', onKeyUp, true);
@@ -937,5 +1137,5 @@ window.ScoreEditor = (() => {
     updateTitle();
   }
 
-  return { open, openFromScore, close, isOpen, isDirty, seedDemo };
+  return { open, openFromScore, close, isOpen, isDirty, seedDemo, importMidi, exportMidi, exportShare, importShare, loadExternal };
 })();

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta http-equiv="Content-Security-Policy"
-      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:;" />
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; media-src 'self' blob: data:;" />
 <title>Sky Piano</title>
 <link rel="stylesheet" href="styles.css" />
 </head>
@@ -44,6 +44,19 @@
       <button class="lib-tab is-on" data-tab="all" role="tab" aria-selected="true">全部</button>
       <button class="lib-tab" data-tab="fav" role="tab" aria-selected="false">收藏</button>
       <button class="lib-tab" data-tab="recent" role="tab" aria-selected="false">最近</button>
+      <button class="lib-tab" data-tab="pl" role="tab" aria-selected="false">歌单</button>
+    </div>
+
+    <div class="lib-tools no-drag">
+      <select id="libSort" class="lib-select" title="曲库排序方式" aria-label="排序方式">
+        <option value="name">按名称</option>
+        <option value="dur">按时长</option>
+        <option value="bpm">按 BPM</option>
+        <option value="notes">按音符数</option>
+      </select>
+      <select id="plSel" class="lib-select lib-select--pl is-hidden" title="选择歌单" aria-label="歌单"></select>
+      <button class="mini-btn pl-btn is-hidden" id="plNew" title="新建歌单">＋</button>
+      <button class="mini-btn pl-btn is-hidden" id="plDel" title="重命名 / 删除当前歌单">⋯</button>
     </div>
 
     <div class="lib" id="lib" role="listbox" aria-label="曲目列表">
@@ -79,6 +92,7 @@
       </div>
 
       <div class="win-controls no-drag">
+        <button class="text-btn" id="btnTranscribe" title="从音频 / 视频识别旋律生成曲谱">转谱</button>
         <button class="text-btn" id="btnRec" title="录制新曲谱（照着弹一遍即可成谱）">录制</button>
         <button class="text-btn" id="btnPractice" title="练习模式（逐音符跟练）">练习</button>
         <button class="text-btn" id="btnEdit" title="编辑当前曲谱（改音符后覆盖保存）">编辑</button>
@@ -174,6 +188,7 @@
       <div class="countdown-inner">
         <p class="countdown-tip">把光遇切到前台，琴键会自动开始弹</p>
         <p class="countdown-num" id="countdownNum">3</p>
+        <p class="countdown-skip">按 空格 或点击这里可立即开始</p>
       </div>
     </div>
   </main>
@@ -236,6 +251,11 @@
         <span class="field-value" id="trVal">0</span>
         <input type="range" id="trRange" min="-7" max="7" step="1" value="0" />
       </label>
+      <div class="switch-row" style="margin-top: 6px">
+        <span class="field-label">纯播放器模式</span>
+        <button class="switch" id="swPlayer" role="switch" aria-checked="false" aria-label="纯播放器模式"></button>
+      </div>
+      <p class="group-desc">开启后不切换光遇、不注入按键：完全用本程序的音色播放曲谱（配合定量停止可当挂机音乐盒），同样支持切歌、暂停和拖动进度。</p>
     </div>
 
     <div class="group">
@@ -266,7 +286,29 @@
         <span class="field-label">播放时缩成悬浮条</span>
         <button class="switch" id="swCompact" role="switch" aria-checked="true" aria-label="播放时缩成悬浮条"></button>
       </div>
+      <div class="switch-row">
+        <span class="field-label">悬浮条鼠标穿透</span>
+        <button class="switch" id="swPass" role="switch" aria-checked="false" aria-label="悬浮条鼠标穿透"></button>
+      </div>
+      <label class="field">
+        <span class="field-label">悬浮条透明度</span>
+        <span class="field-value" id="cbOpaVal">94%</span>
+        <input type="range" id="cbOpaRange" min="30" max="100" step="1" value="94" />
+      </label>
       <p class="group-desc">关闭「启用播放行为」时一首弹完就停（弹完即停）。单曲循环：从头再弹；顺序播放：接当前曲库列表的下一首，放到列表末尾停止；随机播放：把当前列表打乱依次放，一轮放完重新洗牌。播放条右侧的「弹完即停 / 单曲循环 / …」按钮点开也能直接切换。</p>
+    </div>
+
+    <div class="group">
+      <h3>定量停止</h3>
+      <div class="kv">
+        <span>播完 N 遍后停止</span>
+        <span class="num-wrap"><input class="num-input" id="stopPlays" type="number" min="0" max="99" step="1" value="0" /><span class="num-unit">遍</span></span>
+      </div>
+      <div class="kv">
+        <span>播放 N 分钟后停止</span>
+        <span class="num-wrap"><input class="num-input" id="stopMin" type="number" min="0" max="999" step="1" value="0" /><span class="num-unit">分钟</span></span>
+      </div>
+      <p class="group-desc">填 0 表示不限。一遍 = 一首完整弹完（配合上面的循环 / 顺序 / 随机，可挂机播放 N 遍后自动停）；定时从点下播放起算，到点自动停止并展开主界面。</p>
     </div>
 
     <div class="group">
@@ -326,6 +368,7 @@
 <!-- ───────── 演奏悬浮条 ───────── -->
 <div class="compact-bar" id="compactBar">
   <div class="cb-top">
+    <span class="cb-grip" aria-hidden="true">⋮⋮</span>
     <span class="cb-name" id="cbName">未选择曲目</span>
     <span class="cb-time" id="cbTime">0:00 / 0:00</span>
   </div>
@@ -348,7 +391,29 @@
   <div class="cb-tip">
     <span>空格 播放</span><span class="cb-dot">·</span><span>Ctrl+Alt+← → 切歌</span><span class="cb-dot">·</span><span>Esc 停止</span>
     <span class="cb-dot is-hidden" id="cbSeqDot">·</span><span class="cb-seq is-hidden" id="cbSeq">顺序 1/10</span>
+    <span class="cb-dot is-hidden" id="cbTimerDot">·</span><span class="cb-timer is-hidden" id="cbTimer"></span>
   </div>
+  <div class="cb-top-acts">
+    <button class="cb-gear" id="cbGear" aria-label="悬浮条设置" title="悬浮条设置：透明度 / 鼠标穿透 / 重置位置">⋯</button>
+  </div>
+  <div class="cb-pop is-hidden" id="cbPop">
+    <label class="cb-pop-row">
+      <span>透明度</span>
+      <input type="range" id="cbOpacity" min="30" max="100" step="1" value="94" />
+      <b id="cbOpacityVal">94%</b>
+    </label>
+    <div class="cb-pop-row">
+      <span>鼠标穿透（点不到悬浮条）</span>
+      <button class="switch switch--sm" id="cbPass" role="switch" aria-checked="false" aria-label="鼠标穿透"></button>
+    </div>
+    <button class="mini-btn cb-pop-reset" id="cbResetPos">重置位置到右下角</button>
+    <p class="cb-pop-tip">按住顶部曲名区域可拖动悬浮条</p>
+  </div>
+  <button class="cb-unlock is-hidden" id="cbUnlock" title="点击解除穿透，恢复悬浮条控制">解除穿透</button>
+</div>
+
+<div class="dlg-backdrop is-hidden" id="dlgBackdrop">
+  <div class="dlg" id="dlg" role="dialog" aria-modal="true"></div>
 </div>
 
 <!-- ───────── 录制层 ───────── -->
@@ -396,8 +461,12 @@
 </div>
 
 <script src="synth.js"></script>
+<script src="audio-analyze.js"></script>
+<script src="sharecode.js"></script>
+<script src="dialog.js"></script>
 <script src="practice.js"></script>
 <script src="editor.js"></script>
+<script src="transcribe.js"></script>
 <script src="recorder.js"></script>
 <script src="app.js"></script>
 </body>

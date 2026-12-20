@@ -5,6 +5,26 @@
  */
 const SYNTH_SCALE = [0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 24];
 const SYNTH_BASE = 261.6256; // C4
+const SKY_NOTE_NAMES = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
+
+/**
+ * 键位 idx(0..14) → 音名 / 简谱：{ name:'C4', jp:"1" 或 "1'", midi, degree, high }
+ * 简谱以 C 为 1，高八度在数字后加 '（如 C5 = 1'）
+ */
+function skyNoteInfo(idx) {
+  const i = Math.max(0, Math.min(14, idx | 0));
+  const semis = SYNTH_SCALE[i];
+  const high = i >= 7;
+  const degree = (i % 7) + 1;
+  return {
+    idx: i,
+    midi: 60 + semis,
+    name: SKY_NOTE_NAMES[i % 7] + (high ? 5 : 4),
+    jp: high ? degree + "'" : String(degree),
+    degree,
+    high,
+  };
+}
 
 /** 音色：波形 + 包络 + 谐波层 */
 const TIMBRES = {

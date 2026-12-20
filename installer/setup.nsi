@@ -8,7 +8,7 @@ Unicode true
 !define APPNAME     "Sky Piano"
 !define APPID       "SkyPiano"
 !define PUBLISHER   "Tloml-Starry"
-!define APPVER      "1.16.0"
+!define APPVER      "1.17.0"
 !define APPEXE      "SkyPiano.exe"
 !define REGKEY      "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPID}"
 !define APPKEY      "Software\${APPID}"
@@ -31,7 +31,7 @@ BrandingText "${APPNAME} ${APPVER}"
 ShowInstDetails show
 ShowUninstDetails show
 
-VIProductVersion "1.16.0.0"
+VIProductVersion "1.17.0.0"
 VIAddVersionKey "ProductName"     "${APPNAME}"
 VIAddVersionKey "CompanyName"     "${PUBLISHER}"
 VIAddVersionKey "FileVersion"     "${APPVER}"

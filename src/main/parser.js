@@ -174,7 +174,8 @@ function scanLibrary(dir, opts = {}) {
       } else if (/\.json$/i.test(e.name)) {
         if (seen.has(full)) continue;
         seen.add(full);
-        out.push({ file: full, name: e.name.replace(/\.json$/i, ''), size: safeSize(full) });
+        const st = safeStat(full);
+        out.push({ file: full, name: e.name.replace(/\.json$/i, ''), size: st.size, mtimeMs: st.mtimeMs });
       }
     }
   };
@@ -183,11 +184,12 @@ function scanLibrary(dir, opts = {}) {
   return out;
 }
 
-function safeSize(p) {
+function safeStat(p) {
   try {
-    return fs.statSync(p).size;
+    const st = fs.statSync(p);
+    return { size: st.size, mtimeMs: Math.round(st.mtimeMs) };
   } catch {
-    return 0;
+    return { size: 0, mtimeMs: 0 };
   }
 }
 

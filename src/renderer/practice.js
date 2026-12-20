@@ -200,6 +200,13 @@ window.PracticeMode = (() => {
       num.className = 'pr-pkey-num';
       num.textContent = String(i + 1);
       b.append(ch, num);
+      if (typeof skyNoteInfo === 'function') {
+        const info = skyNoteInfo(i);
+        const nn = document.createElement('span');
+        nn.className = 'pr-pkey-note';
+        nn.textContent = `${info.name} · ${info.jp}`;
+        b.appendChild(nn);
+      }
       nodes.push(b);
       frag.appendChild(b);
     }

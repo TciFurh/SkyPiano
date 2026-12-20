@@ -10,6 +10,7 @@ const input = require('./input');
 const win32x = require('./win32');
 const updater = require('./updater');
 const film = require('./film');
+const midi = require('./midi');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -49,6 +50,16 @@ const DEFAULTS = {
   hkMigrated: false,
   noticeSeenId: '',
   noticeMuted: false,
+  // v1.17
+  playlists: [],
+  activePlaylist: '',
+  sortMode: 'name',
+  compactOpacity: 0.94,
+  compactPos: null,
+  compactClickThrough: false,
+  stopAfterPlays: 0,
+  stopAfterMin: 0,
+  playerMode: false,
 };
 
 let hotkeyStatus = { toggle: false, stop: false, prev: false, next: false };
@@ -96,6 +107,21 @@ function loadSettings() {
     delete settings.loop;
     delete settings.sequential;
     if (!Array.isArray(settings.keymap) || settings.keymap.length !== 15) settings.keymap = DEFAULT_SKY_KEYS.slice();
+    // v1.17：歌单与量化停止等新配置做一次清洗，坏数据不要让界面崩
+    if (!Array.isArray(settings.playlists)) settings.playlists = [];
+    settings.playlists = settings.playlists
+      .filter((p) => p && typeof p.id === 'string' && p.id)
+      .map((p) => ({
+        id: p.id,
+        name: String(p.name || '未命名歌单').slice(0, 40) || '未命名歌单',
+        files: Array.isArray(p.files) ? p.files.filter((f) => typeof f === 'string') : [],
+      }));
+    if (!['name', 'dur', 'bpm', 'notes'].includes(settings.sortMode)) settings.sortMode = 'name';
+    settings.compactOpacity = Math.max(0.3, Math.min(1, Number(settings.compactOpacity) || 0.94));
+    settings.stopAfterPlays = Math.max(0, Math.min(99, Math.round(Number(settings.stopAfterPlays) || 0)));
+    settings.stopAfterMin = Math.max(0, Math.min(999, Math.round(Number(settings.stopAfterMin) || 0)));
+    settings.playerMode = !!settings.playerMode;
+    settings.compactClickThrough = !!settings.compactClickThrough;
     // v1.4：默认热键简化为 Alt+F9 / Alt+F10，旧配置自动迁移
     const _hk = settings.hotkeys || {};
     if (_hk.toggle === 'Control+Alt+F9') _hk.toggle = 'Alt+F9';
@@ -218,7 +244,18 @@ function createWindow() {
         try {
           if (demo) {
             const sample = 'D:\\\\Downloads\\\\SkyAutoMusic\\\\score\\\\score\\\\溯.json';
-            if (demo === 'splash') {
+            if (demo.startsWith('script:')) {
+              // 自动化验收：--demo=script:<文件> 把一段 async 函数体丢进渲染进程执行，返回 JSON 打到 stdout
+              const sf = demo.slice('script:'.length);
+              try {
+                const code = fs.readFileSync(sf, 'utf8');
+                const r = await win.webContents.executeJavaScript(`(async () => { ${code} })()`);
+                console.log('SCRIPT_RESULT ' + JSON.stringify(r === undefined ? null : r));
+              } catch (e) {
+                console.log('SCRIPT_ERROR ' + String((e && (e.stack || e.message)) || e));
+              }
+              await new Promise((r) => setTimeout(r, 400));
+            } else if (demo === 'splash') {
               // 把动画停在文字刚好清晰、还没开始淡出的位置
               await new Promise((r) => setTimeout(r, 1300));
               await win.webContents.executeJavaScript(
@@ -761,21 +798,43 @@ function registerIpc() {
   ipcMain.handle('settings:get', () => settings);
   ipcMain.handle('settings:set', (_e, patch) => saveSettings(patch));
 
-  ipcMain.handle('library:scan', (_e, dir) => {
-    const target = dir || settings.libraryDir;
-    if (!target || !fs.existsSync(target)) return { dir: target, items: [], error: '目录不存在' };
-    const items = scanLibrary(target);
-    return { dir: target, items };
-  });
-
-  // 单曲元信息：曲库悬浮提示用，解析结果缓存
+  /* 曲库索引缓存：userData/library-index.json 记录每个已解析文件的大小+mtime 与元信息，
+     下次扫描只重解析新增/改动的文件，千首级曲库二次启动从几秒降到几十毫秒 */
   const metaCache = new Map();
-  ipcMain.handle('library:meta', (_e, file) => {
-    if (metaCache.has(file)) return metaCache.get(file);
-    let out;
+  let libIndex = null;
+  let libIndexDirty = false;
+  let libIndexTimer = null;
+  const libraryIndexPath = () => path.join(app.getPath('userData'), 'library-index.json');
+  const loadLibIndex = () => {
+    if (libIndex) return libIndex;
+    try {
+      const raw = JSON.parse(fs.readFileSync(libraryIndexPath(), 'utf8'));
+      libIndex = raw && typeof raw === 'object' && raw.files && typeof raw.files === 'object' ? raw : { v: 1, files: {} };
+    } catch {
+      libIndex = { v: 1, files: {} };
+    }
+    return libIndex;
+  };
+  const saveLibIndexSoon = () => {
+    libIndexDirty = true;
+    if (libIndexTimer) return;
+    libIndexTimer = setTimeout(() => {
+      libIndexTimer = null;
+      if (!libIndexDirty || !libIndex) return;
+      libIndexDirty = false;
+      try {
+        const tmp = libraryIndexPath() + '.tmp';
+        fs.writeFileSync(tmp, JSON.stringify(libIndex), 'utf8');
+        fs.renameSync(tmp, libraryIndexPath());
+      } catch (e) {
+        logLine('libindex', 'save fail', e.message);
+      }
+    }, 700);
+  };
+  const computeMeta = (file) => {
     try {
       const s = parseScore(file);
-      out = {
+      return {
         ok: true,
         name: s.name,
         author: s.author,
@@ -786,9 +845,115 @@ function registerIpc() {
         pitchLevel: s.pitchLevel,
       };
     } catch (e) {
+      return { ok: false, code: e.code || 'ERR', error: e.message, name: path.basename(file, path.extname(file)) };
+    }
+  };
+
+  ipcMain.handle('library:scan', async (_e, dir) => {
+    const target = dir || settings.libraryDir;
+    if (!target || !fs.existsSync(target)) return { dir: target, items: [], error: '目录不存在' };
+    const base = scanLibrary(target);
+    const idx = loadLibIndex();
+    const files = idx.files;
+    const t0 = Date.now();
+    let parsedCount = 0;
+    const items = [];
+    const live = new Set();
+    for (let i = 0; i < base.length; i++) {
+      const it = base[i];
+      live.add(it.file);
+      const mtimeMs = it.mtimeMs || 0;
+      let entry = files[it.file];
+      if (!entry || entry.mtimeMs !== mtimeMs || entry.size !== it.size || !entry.meta) {
+        entry = { mtimeMs, size: it.size, meta: computeMeta(it.file) };
+        files[it.file] = entry;
+        parsedCount++;
+        if (win && !win.isDestroyed()) {
+          win.webContents.send('library:progress', { done: i + 1, total: base.length, parsing: true });
+          if (i % 12 === 11) await new Promise((r) => setImmediate(r));
+        }
+      }
+      const item = { file: it.file, name: it.name, size: it.size, meta: entry.meta };
+      if (entry.meta && entry.meta.ok) {
+        item.bpm = entry.meta.bpm;
+        item.duration = entry.meta.duration;
+        item.noteCount = entry.meta.noteCount;
+        item.author = entry.meta.author;
+      }
+      items.push(item);
+    }
+    // 清理目标目录下已不存在的文件缓存（其它目录的条目保留）
+    const prefix = target.endsWith(path.sep) ? target : target + path.sep;
+    for (const f of Object.keys(files)) if (!live.has(f) && f.startsWith(prefix)) delete files[f];
+    if (parsedCount) saveLibIndexSoon();
+    logLine('scan', 'files=' + base.length, 'parsed=' + parsedCount, 'ms=' + (Date.now() - t0));
+    return { dir: target, items, parsed: parsedCount };
+  });
+
+  // 单曲元信息：先查内存缓存，再查磁盘索引，最后才解析文件
+  ipcMain.handle('library:meta', (_e, file) => {
+    if (metaCache.has(file)) return metaCache.get(file);
+    let out;
+    try {
+      const st = fs.statSync(file);
+      const mtimeMs = Math.round(st.mtimeMs);
+      const files = loadLibIndex().files;
+      let entry = files[file];
+      if (entry && entry.mtimeMs === mtimeMs && entry.size === st.size && entry.meta) {
+        out = entry.meta;
+      } else {
+        out = computeMeta(file);
+        files[file] = { mtimeMs, size: st.size, meta: out };
+        saveLibIndexSoon();
+      }
+    } catch (e) {
       out = { ok: false, code: e.code || 'ERR', error: e.message, name: path.basename(file, path.extname(file)) };
     }
     metaCache.set(file, out);
+    return out;
+  });
+
+  /* 拖拽导入：目录→设为曲库目录；json→复制进曲库；mid→返回路径给编辑器导入 */
+  ipcMain.handle('library:drop-paths', (_e, paths) => {
+    const list = Array.isArray(paths) ? paths.filter((p) => typeof p === 'string' && p) : [];
+    const out = { dir: '', imported: 0, skipped: 0, midi: [], importedFiles: [], error: '' };
+    for (const p of list) {
+      try {
+        const st = fs.statSync(p);
+        if (st.isDirectory()) {
+          saveSettings({ libraryDir: p });
+          out.dir = p;
+        } else if (/\.json$/i.test(p)) {
+          const libDir = settings.libraryDir;
+          if (!libDir || !fs.existsSync(libDir)) {
+            out.skipped++;
+            out.error = '曲库目录不存在';
+            continue;
+          }
+          if (path.dirname(p) === path.resolve(libDir)) continue;
+          const base = path.basename(p);
+          let dest = path.join(libDir, base);
+          if (fs.existsSync(dest)) {
+            try {
+              if (fs.readFileSync(p).equals(fs.readFileSync(dest))) {
+                out.skipped++;
+                continue;
+              }
+            } catch {}
+            const stem = base.replace(/\.json$/i, '');
+            let n = 2;
+            while (fs.existsSync(dest)) dest = path.join(libDir, `${stem} (${n++}).json`);
+          }
+          fs.copyFileSync(p, dest);
+          out.imported++;
+          out.importedFiles.push(dest);
+        } else if (/\.(mid|midi)$/i.test(p)) {
+          out.midi.push(p);
+        }
+      } catch (e) {
+        out.error = e.message;
+      }
+    }
     return out;
   });
 
@@ -876,7 +1041,92 @@ function registerIpc() {
         try { fs.copyFileSync(file, bak); } catch (_) {}
       }
       fs.writeFileSync(file, json, 'utf8');
+      metaCache.delete(file);
+      try {
+        const files = loadLibIndex().files;
+        if (files[file]) delete files[file];
+        saveLibIndexSoon();
+      } catch {}
       return { ok: true, file };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  });
+
+  /* ── MIDI：导出 / 导入（光遇 15 键 ↔ 标准 MIDI） ── */
+  ipcMain.handle('score:export-midi', async (_e, payload) => {
+    try {
+      const { notes, bpm, name } = payload || {};
+      const buf = midi.buildMidi(notes || [], bpm || 120);
+      const safe = String(name || '新曲谱').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60) || '新曲谱';
+      const dir = settings.libraryDir || app.getPath('documents');
+      const res = await dialog.showSaveDialog(win, {
+        title: '导出 MIDI',
+        defaultPath: path.join(dir, `${safe}.mid`),
+        filters: [{ name: 'MIDI 文件', extensions: ['mid'] }],
+      });
+      if (res.canceled || !res.filePath) return { ok: false, canceled: true };
+      fs.writeFileSync(res.filePath, buf);
+      return { ok: true, file: res.filePath, noteCount: Array.isArray(notes) ? notes.length : 0 };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  });
+
+  const readMidiFile = (file) => {
+    const parsed = midi.parseMidi(fs.readFileSync(file));
+    const mapped = midi.mapMidiToKeys(parsed.notes);
+    let duration = 0;
+    for (const n of mapped.notes) if (n.t > duration) duration = n.t;
+    return {
+      ok: true,
+      name: path.basename(file, path.extname(file)),
+      file,
+      bpm: parsed.bpm,
+      notes: mapped.notes,
+      shift: mapped.shift,
+      total: mapped.total,
+      mapped: mapped.mapped,
+      dropped: mapped.dropped,
+      duration,
+    };
+  };
+
+  ipcMain.handle('score:import-midi', async (_e, file) => {
+    try {
+      let target = typeof file === 'string' && file ? file : '';
+      if (!target) {
+        const r = await dialog.showOpenDialog(win, {
+          properties: ['openFile'],
+          filters: [{ name: 'MIDI 文件', extensions: ['mid', 'midi'] }],
+        });
+        if (r.canceled || !r.filePaths.length) return { ok: false, canceled: true };
+        target = r.filePaths[0];
+      }
+      return readMidiFile(target);
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  });
+
+  /* ── 音频 / 视频转曲谱：选文件 + 读取原始字节交给渲染进程解码分析 ── */
+  ipcMain.handle('media:pick', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      properties: ['openFile'],
+      filters: [
+        { name: '音频 / 视频', extensions: ['mp3', 'wav', 'flac', 'ogg', 'm4a', 'aac', 'opus', 'mp4', 'mov', 'webm', 'mkv', 'avi', 'flv', 'wmv', 'm4v'] },
+      ],
+    });
+    if (r.canceled || !r.filePaths.length) return null;
+    return r.filePaths[0];
+  });
+
+  ipcMain.handle('media:read', async (_e, file) => {
+    try {
+      const st = fs.statSync(file);
+      if (st.size > 320 * 1024 * 1024) return { ok: false, error: '文件超过 320MB，换一段短一点的吧' };
+      const buf = fs.readFileSync(file);
+      return { ok: true, name: path.basename(file), file, size: st.size, data: buf };
     } catch (e) {
       return { ok: false, error: e.message };
     }
@@ -991,8 +1241,30 @@ function registerIpc() {
 
   ipcMain.handle('window:minimize', () => win && win.minimize());
 
-  // 悬浮条：播放时缩成置顶小窗，停止后恢复原尺寸
+  // 悬浮条：播放时缩成置顶小窗，停止后恢复原尺寸；支持透明度、位置记忆、鼠标穿透
   let compactBackup = null;
+  let compactSavingPos = false;
+  let compactPosTimer = null;
+  const saveCompactPos = () => {
+    if (compactSavingPos || !win || win.isDestroyed()) return;
+    clearTimeout(compactPosTimer);
+    compactPosTimer = setTimeout(() => {
+      try {
+        if (win && !win.isDestroyed() && compactBackup && !compactBackup.expanded) saveSettings({ compactPos: win.getBounds() });
+      } catch {}
+    }, 350);
+  };
+  const validCompactPos = (p) => {
+    if (!p || typeof p.x !== 'number' || typeof p.y !== 'number') return null;
+    const b = { x: Math.round(p.x), y: Math.round(p.y), width: 420, height: 104 };
+    for (const d of screen.getAllDisplays()) {
+      const a = d.workArea;
+      const ix = Math.min(b.x + b.width, a.x + a.width) - Math.max(b.x, a.x);
+      const iy = Math.min(b.y + b.height, a.y + a.height) - Math.max(b.y, a.y);
+      if (ix >= 80 && iy >= 40) return b;
+    }
+    return null;
+  };
   ipcMain.handle('window:compact', (_e, on) => {
     if (!win) return false;
     try {
@@ -1012,14 +1284,28 @@ function registerIpc() {
         if (compactBackup && compactBackup.full) win.setFullScreen(false);
         if (win.isMaximized()) win.unmaximize();
         win.setSize(420, 104);
-        win.setPosition(
-          Math.round(area.x + area.width - 436),
-          Math.round(area.y + area.height - 124)
-        );
+        compactSavingPos = true;
+        try {
+          win.setIgnoreMouseEvents(false);
+          const pos = validCompactPos(settings.compactPos);
+          if (pos) win.setPosition(pos.x, pos.y);
+          else win.setPosition(Math.round(area.x + area.width - 436), Math.round(area.y + area.height - 124));
+          win.setOpacity(Math.max(0.3, Math.min(1, Number(settings.compactOpacity) || 0.94)));
+        } finally {
+          compactSavingPos = false;
+        }
         win.setResizable(false);
+        win.removeListener('move', saveCompactPos);
+        win.on('move', saveCompactPos);
       } else {
+        win.removeListener('move', saveCompactPos);
+        clearTimeout(compactPosTimer);
         win.setAlwaysOnTop(false);
         win.setResizable(true);
+        try {
+          win.setIgnoreMouseEvents(false);
+          win.setOpacity(1);
+        } catch {}
         if (compactBackup) {
           const b = compactBackup;
           compactBackup = null;
@@ -1042,6 +1328,66 @@ function registerIpc() {
       logLine('compact', 'fail', e.message);
       return false;
     }
+  });
+
+  ipcMain.handle('window:opacity', (_e, v) => {
+    const val = Math.max(0.3, Math.min(1, Number(v) || 1));
+    saveSettings({ compactOpacity: val });
+    if (win && compactBackup) {
+      try { win.setOpacity(val); } catch {}
+    }
+    return val;
+  });
+
+  // 鼠标穿透：开启后悬浮条不再拦截点击，鼠标事件转发给下层游戏；点「解锁」小条可解除
+  ipcMain.handle('window:passthrough', (_e, on) => {
+    if (!win) return false;
+    try { win.setIgnoreMouseEvents(!!on && !!compactBackup, { forward: true }); } catch {}
+    return !!on;
+  });
+
+  // 悬浮条设置面板展开时临时把窗口垫高，收起后还原（不写入 compactPos）
+  ipcMain.handle('window:compact-expand', (_e, on) => {
+    if (!win || !compactBackup) return false;
+    try {
+      const cur = win.getBounds();
+      if (on) {
+        if (compactBackup.expanded) return true;
+        const exp = { x: cur.x, y: cur.y, width: cur.width, height: cur.height };
+        const disp = screen.getDisplayMatching(cur).workArea;
+        const H = 240;
+        let y = cur.y;
+        if (y + H > disp.y + disp.height) y = Math.max(disp.y, disp.y + disp.height - H);
+        compactBackup.expanded = exp;
+        compactSavingPos = true;
+        win.setBounds({ x: cur.x, y, width: cur.width, height: H });
+        setTimeout(() => { compactSavingPos = false; }, 160);
+      } else {
+        const exp = compactBackup.expanded;
+        if (!exp) return true;
+        compactBackup.expanded = null;
+        compactSavingPos = true;
+        win.setBounds(exp);
+        setTimeout(() => { compactSavingPos = false; }, 160);
+      }
+      return true;
+    } catch (e) {
+      logLine('compact', 'expand-fail', e.message);
+      return false;
+    }
+  });
+
+  ipcMain.handle('window:compact-reset', () => {
+    saveSettings({ compactPos: null });
+    if (!win || !compactBackup) return false;
+    try {
+      const area = screen.getPrimaryDisplay().workArea;
+      compactSavingPos = true;
+      win.setPosition(Math.round(area.x + area.width - 436), Math.round(area.y + area.height - 124));
+    } catch {} finally {
+      compactSavingPos = false;
+    }
+    return true;
   });
 
   ipcMain.handle('app:choose-bg', async () => {
