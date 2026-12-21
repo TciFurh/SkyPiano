@@ -42,7 +42,13 @@ window.Transcriber = (() => {
       '    <label class="tr-opt"><span>识别灵敏度</span><input type="range" id="trSens" min="20" max="90" step="5" value="55" /><b id="trSensVal">55</b></label>',
       '    <label class="tr-opt"><span>BPM</span><select id="trBpmMode" class="lib-select"><option value="auto">自动识别</option><option value="manual">手动指定</option></select></label>',
       '    <label class="tr-opt"><span>指定 BPM</span><input type="number" id="trBpm" class="num-input" min="40" max="240" step="1" value="120" disabled /></label>',
-      '    <label class="tr-opt"><span>同时音</span><select id="trChord" class="lib-select"><option value="1">单音（旋律）</option><option value="2">最多双音（和弦）</option></select></label>',
+      '    <label class="tr-opt"><span>调性</span><select id="trKey" class="lib-select">',
+      '      <option value="auto" selected>自动识别</option>',
+      '      <option value="0">C 调</option><option value="1">♭D 调</option><option value="2">D 调</option><option value="3">♭E 调</option>',
+      '      <option value="4">E 调</option><option value="5">F 调</option><option value="6">♯F 调</option><option value="7">G 调</option>',
+      '      <option value="8">♭A 调</option><option value="9">A 调</option><option value="10">♭B 调</option><option value="11">B 调</option>',
+      '    </select></label>',
+      '    <label class="tr-opt"><span>同时音</span><select id="trChord" class="lib-select"><option value="3" selected>自动和弦（最多三音）</option><option value="2">最多双音（和弦）</option><option value="1">单音（仅旋律）</option></select></label>',
       '  </div>',
       '  <div class="tr-progress is-hidden" id="trProgWrap">',
       '    <div class="tr-bar"><div class="tr-bar-fill" id="trBarFill"></div></div>',
@@ -58,14 +64,14 @@ window.Transcriber = (() => {
       '    <button class="mini-btn is-primary" id="trStart">开始识别</button>',
       '    <button class="mini-btn is-hidden" id="trCancel">取消</button>',
       '  </div>',
-      '  <p class="tr-note">原理：先检测每个音的起音，再在光遇 15 个音（C 大调两个八度）里找最接近的音高，最后按 BPM 量化到 1/16 拍。适合单旋律的钢琴 / 八音盒 / 笛子等录音；带伴奏的歌曲会有误识别，生成后可在编辑器里逐音微调。视频会从头播放一遍来抓取声音（最多 8 分钟，请勿静音播放）。</p>',
+      '  <p class="tr-note">原理：先检测每个音的起音，再用频谱增量同时识别同一时刻按下的多个键（默认最多三音，适合三指和弦，已按下的延音不会重复报音）；调性会自动识别大调主音（C / D / …），也可手动指定；BPM 自动估测后对齐到 1/16 拍网格。适合钢琴 / 八音盒 / 笛子等清晰录音与演奏视频；带复杂伴奏的歌曲仍可能有误识别，生成后可在编辑器里逐音微调。视频会从头播放一遍来抓取声音（最多 8 分钟，请勿静音播放）。</p>',
       '</div>',
     ].join('');
     document.body.appendChild(layer);
 
     els = {
       close: $('trClose'), pick: $('trPick'), file: $('trFile'),
-      sens: $('trSens'), sensVal: $('trSensVal'), bpmMode: $('trBpmMode'), bpm: $('trBpm'), chord: $('trChord'),
+      sens: $('trSens'), sensVal: $('trSensVal'), bpmMode: $('trBpmMode'), bpm: $('trBpm'), key: $('trKey'), chord: $('trChord'),
       progWrap: $('trProgWrap'), barFill: $('trBarFill'), progText: $('trProgText'), err: $('trErr'),
       result: $('trResult'), resTitle: $('trResTitle'), resSub: $('trResSub'), open: $('trOpen'), again: $('trAgain'),
       start: $('trStart'), cancel: $('trCancel'),
@@ -277,12 +283,13 @@ window.Transcriber = (() => {
         setProg(0.05 + 0.55 * f, `正在提取声音 ${Math.round(f * 100)}%…`);
       }, () => cancelFlag);
       if (cancelFlag) throw new Error('已取消');
-      setProg(0.65, '识别音高与节奏…');
+      setProg(0.65, '识别调性、音高与和弦…');
       await new Promise((res) => setTimeout(res, 40));
       const sens = Number(els.sens.value) / 100;
-      const maxChord = Number(els.chord.value) || 1;
+      const maxChord = Number(els.chord.value) || 3;
       const bpmOpt = els.bpmMode.value === 'manual' ? Math.max(40, Math.min(240, Number(els.bpm.value) || 120)) : null;
-      const res = AudioAnalyze.analyze(samples, 22050, { sensitivity: sens, maxChord, bpm: bpmOpt });
+      const keyOpt = els.key && els.key.value !== 'auto' ? Number(els.key.value) : null;
+      const res = AudioAnalyze.analyze(samples, 22050, { sensitivity: sens, maxChord, bpm: bpmOpt, key: keyOpt });
       if (!res.notes.length) throw new Error('没有识别到音符：换一段旋律更清晰、音量更大的片段，或把灵敏度调高');
       setProg(0.97, `识别完成：${res.notes.length} 个音符`);
       lastResult = {
@@ -291,11 +298,22 @@ window.Transcriber = (() => {
         bpm: res.bpm,
         notes: res.notes,
         file: '',
+        keyName: res.keyName,
       };
       let last = 0;
       for (const n of res.notes) if (n.t > last) last = n.t;
-      els.resTitle.textContent = `识别到 ${res.notes.length} 个音符 · BPM ${res.bpm} · 约 ${(last / 1000).toFixed(1)}s`;
-      els.resSub.textContent = `原始起音 ${res.onsets} 个 · 有效音符 ${res.raw} 个 · 量化网格 1/16 拍（${Math.round(res.grid)}ms）`;
+      const slotSize = new Map();
+      for (const n of res.notes) slotSize.set(n.t, (slotSize.get(n.t) || 0) + 1);
+      let chordGroups = 0;
+      let tripleGroups = 0;
+      for (const size of slotSize.values()) {
+        if (size >= 2) chordGroups++;
+        if (size >= 3) tripleGroups++;
+      }
+      const chordText = chordGroups ? ` · ${chordGroups} 处和弦${tripleGroups ? `（三音 ${tripleGroups}）` : ''}` : '';
+      els.resTitle.textContent = `识别到 ${res.notes.length} 个音符${chordText} · BPM ${res.bpm} · 约 ${(last / 1000).toFixed(1)}s`;
+      const keyText = `${res.keyManual ? '指定调性' : '识别调性'} ${res.keyName} 调` + (res.keyManual ? '' : `（音阶匹配 ${Math.round((res.keyConfidence || 0) * 100)}%）`);
+      els.resSub.textContent = `${keyText} · 原始起音 ${res.onsets} 个 · 有效音符 ${res.raw} 个 · 量化网格 1/16 拍（${Math.round(res.grid)}ms）`;
       els.result.classList.remove('is-hidden');
       els.progWrap.classList.add('is-hidden');
       return lastResult;
