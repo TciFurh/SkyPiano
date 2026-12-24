@@ -2,6 +2,18 @@
 
 本文件按时间倒序记录每个版本的改动。安装包与免安装包见 [Releases](https://gitee.com/Tloml-Starry/SkyPiano/releases)。
 
+## v1.18.0 — 2026-12-24
+
+### 新增
+
+- **兼容 SkyStudio v3 / Sky Music Nightly 扩展曲谱**：曲谱解析同时支持 `songNotes` 与 `columns` 网格（含 v1/v2 二进制层与 v3 十六进制层，多层自动拆成多声部），只有 `columns` 没有 `songNotes` 的文件也能读取；同时识别并保留 `type`、`version`、`pitch`（调性）、`data`、`reverb`、`instruments`、`source`、`sourceRepository` 等扩展元数据。
+- **导出写入 v3 扩展结构**：保存 / 导出曲谱时同时写入 `version: 3`、`data`、`instruments`、`pitch` 与 `columns` 网格，外部软件无论读取 `songNotes` 还是 `columns` 都能得到一致的时间与和弦；音符未改动时原样保留已有 `columns`。转谱识别出的调性会写入曲谱（如 `♭D` → `Db`）。
+- **编辑器 BPM 上限提升至 960**：兼容 SkyStudio 曲库中 315 / 720 等高 BPM 曲谱，打开后不再被压到 300。
+
+### 修复
+
+- 打开只有 `columns` 的 v3 曲谱时按每列速度倍率还原时间，不再报「未找到 songNotes 字段」。
+
 ## v1.17.2 — 2026-12-24
 
 ### 修复

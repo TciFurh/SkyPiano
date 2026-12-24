@@ -337,7 +337,7 @@ window.Transcriber = (() => {
     const keymap = (window.__sky && window.__sky.S && window.__sky.S.settings && window.__sky.S.settings.keymap) || [];
     close();
     window.ScoreEditor.openFromScore(
-      { name: lastResult.name, author: lastResult.author, bpm: lastResult.bpm, file: '' },
+      { name: lastResult.name, author: lastResult.author, bpm: lastResult.bpm, pitch: lastResult.keyName || '', file: '' },
       flat,
       keymap
     );

@@ -12,6 +12,8 @@ window.ScoreEditor = (() => {
   const $ = (id) => document.getElementById(id);
   const ROWS = 15;
   const PAD_L = 36;
+  const MIN_BPM = 30;
+  const MAX_BPM = 960; // 兼容 SkyStudio 曲谱里 315 / 720 等高 BPM 写法
 
   let layer = null;
   let els = null;
@@ -31,7 +33,17 @@ window.ScoreEditor = (() => {
     permission: '',
     isComposed: true,
     bitsPerPage: 16,
+    pitch: 'C',
     pitchLevel: 0,
+    // SkyStudio v3 / Sky Music Nightly 扩展字段，编辑已有谱时原样保留
+    type: 'composed',
+    reverb: false,
+    data: null,
+    sheetInstruments: null,
+    rawColumns: null,
+    origNotes: null,
+    source: '',
+    sourceRepository: '',
     notes: [],
     playhead: 0,
     playing: false,
@@ -191,7 +203,7 @@ window.ScoreEditor = (() => {
       '  <span class="ed-sig" id="edSig">4/4</span>',
       '  <input class="ed-input" id="edName" placeholder="曲名" maxlength="60" />',
       '  <input class="ed-input" id="edAuthor" placeholder="作者" maxlength="40" />',
-      '  <label class="ed-bpm">BPM <input class="ed-input ed-input--num" id="edBpm" type="number" min="30" max="300" value="120" /></label>',
+      '  <label class="ed-bpm">BPM <input class="ed-input ed-input--num" id="edBpm" type="number" min="30" max="960" value="120" /></label>',
       '  <span class="ed-spacer"></span>',
       '  <button class="mini-btn" id="edSave">保存</button>',
       '  <button class="mini-btn" id="edImport" aria-haspopup="menu">导入 ▾</button>',
@@ -298,7 +310,7 @@ window.ScoreEditor = (() => {
     els.name.addEventListener('input', () => { ed.name = els.name.value; ed.dirty = true; });
     els.author.addEventListener('input', () => { ed.author = els.author.value; ed.dirty = true; });
     els.bpm.addEventListener('input', () => {
-      const v = Math.max(30, Math.min(300, Number(els.bpm.value) || 120));
+      const v = Math.max(MIN_BPM, Math.min(MAX_BPM, Number(els.bpm.value) || 120));
       ed.bpm = v;
       els.bpmInfo.textContent = String(v);
       const s = snapMs();
@@ -775,8 +787,17 @@ window.ScoreEditor = (() => {
     ed.permission = '';
     ed.isComposed = true;
     ed.bitsPerPage = 16;
+    ed.pitch = 'C';
     ed.pitchLevel = 0;
-    ed.bpm = Math.max(30, Math.min(300, Number(bpm) || 120));
+    ed.type = 'composed';
+    ed.reverb = false;
+    ed.data = null;
+    ed.sheetInstruments = null;
+    ed.rawColumns = null;
+    ed.origNotes = null;
+    ed.source = '';
+    ed.sourceRepository = '';
+    ed.bpm = Math.max(MIN_BPM, Math.min(MAX_BPM, Number(bpm) || 120));
     const s = snapMs();
     const seen = new Set();
     const list = [];
@@ -867,7 +888,73 @@ window.ScoreEditor = (() => {
   }
 
   /* ───────── 保存 / 导出 ───────── */
-  /** 导出为 SkyStudio 原生 JSON 格式：顶层数组 + 1Key{n} 键名（外层软件可直接导入） */
+  const SKY_PITCHES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+  const SKY_PITCH_ALIAS = { 'C#': 'Db', 'D#': 'Eb', 'F#': 'Gb', 'G#': 'Ab', 'A#': 'Bb' };
+
+  function normalizeSkyPitch(raw) {
+    if (raw === null || raw === undefined) return '';
+    let s = String(raw).trim();
+    if (!s) return '';
+    s = s.replace(/♭/g, 'b').replace(/♯/g, '#');
+    if (/^[b#][A-Ga-g]$/.test(s)) s = s[1].toUpperCase() + s[0]; // ♭D → bD → Db，♯F → #F → F#
+    if (SKY_PITCHES.includes(s)) return s;
+    if (SKY_PITCH_ALIAS[s]) return SKY_PITCH_ALIAS[s];
+    const canon = s[0].toUpperCase() + s.slice(1).toLowerCase();
+    if (SKY_PITCHES.includes(canon)) return canon;
+    return SKY_PITCH_ALIAS[canon] || '';
+  }
+
+  function defaultSheetInstrument(name) {
+    return { name: name || 'Piano', volume: 100, pitch: '', visible: true, icon: 'circle', alias: '', muted: false, reverbOverride: null };
+  }
+
+  function buildSheetInstruments() {
+    if (Array.isArray(ed.sheetInstruments) && ed.sheetInstruments.length) {
+      return ed.sheetInstruments.map((it, i) => {
+        if (typeof it === 'string') {
+          const obj = defaultSheetInstrument(it);
+          obj.icon = ['circle', 'triangle', 'square'][i % 3] || 'circle';
+          return obj;
+        }
+        if (it && typeof it === 'object') return { ...defaultSheetInstrument(it.name || 'Piano'), ...it };
+        return defaultSheetInstrument('Piano');
+      });
+    }
+    return [defaultSheetInstrument('Piano')];
+  }
+
+  /** 生成 v3 columns 网格：每列 [tempoChanger, [[键位, 层十六进制], ...]] */
+  function buildV3Columns(songNotes, bpm) {
+    if (!songNotes.length) return [];
+    const base = 60000 / (bpm > 0 ? bpm : 120);
+    const make = (step, tempo) => {
+      const cells = new Map();
+      let maxCol = 0;
+      for (const n of songNotes) {
+        const m = /Key(\d+)$/.exec(n.key);
+        if (!m) continue;
+        const idx = Number(m[1]);
+        const col = Math.max(0, Math.round(n.time / step));
+        if (col > maxCol) maxCol = col;
+        let arr = cells.get(col);
+        if (!arr) { arr = []; cells.set(col, arr); }
+        if (!arr.includes(idx)) arr.push(idx);
+      }
+      const cols = [];
+      for (let i = 0; i <= maxCol; i++) {
+        const arr = cells.get(i) || [];
+        arr.sort((a, b) => a - b);
+        cols.push([tempo, arr.map((idx) => [idx, '1'])]);
+      }
+      return cols;
+    };
+    // 优先 1 倍列宽（与样本一致）；落在 1/4 细分网格时用 2 号速度倍率 1/4，保证时间精确
+    const fits = (step) => songNotes.every((n) => Math.abs(n.time - Math.round(n.time / step) * step) <= 1.6);
+    if (fits(base)) return make(base, 0);
+    return make(base / 4, 2);
+  }
+
+  /** 导出为 SkyStudio / Sky Music Nightly 兼容 JSON：顶层数组 + v3 columns + 1Key{n} */
   function buildJson(name) {
     const seen = new Set();
     const songNotes = [];
@@ -883,21 +970,52 @@ window.ScoreEditor = (() => {
         seen.add(uid);
         songNotes.push({ time, key: '1Key' + idx });
       });
-    const bpm = Math.max(30, Math.min(300, Math.round(Number(ed.bpm) || 120)));
-    const sheet = [{
+    const bpm = Math.max(MIN_BPM, Math.min(MAX_BPM, Math.round(Number(ed.bpm) || 120)));
+    let pitch = normalizeSkyPitch(ed.pitch);
+    let pitchLevel = Number.isFinite(Number(ed.pitchLevel)) ? Math.round(Number(ed.pitchLevel)) : 0;
+    if (pitch) pitchLevel = Math.max(0, SKY_PITCHES.indexOf(pitch));
+    else if (pitchLevel >= 0 && pitchLevel < SKY_PITCHES.length) pitch = SKY_PITCHES[pitchLevel];
+    else { pitch = SKY_PITCHES[0]; pitchLevel = 0; }
+
+    // 原谱未改音符时保留原始 columns（保留原谱速度倍率、延音等信息）
+    let columns = null;
+    const orig = ed.origNotes;
+    if (Array.isArray(orig) && orig.length === songNotes.length && Array.isArray(ed.rawColumns) && ed.rawColumns.length) {
+      let same = true;
+      for (let i = 0; i < orig.length; i++) {
+        const m = /^1Key(\d+)$/.exec(songNotes[i].key);
+        if (!m || orig[i].time !== songNotes[i].time || Number(m[1]) !== orig[i].idx) { same = false; break; }
+      }
+      if (same) columns = JSON.parse(JSON.stringify(ed.rawColumns));
+    }
+    if (!columns) columns = buildV3Columns(songNotes, bpm);
+
+    const isComposed = ed.isComposed !== false;
+    const srcData = ed.data && typeof ed.data === 'object' && !Array.isArray(ed.data) ? ed.data : {};
+    const data = { isComposed, isComposedVersion: isComposed, appName: 'Sky', ...srcData };
+    const sheet = {
       name,
       author: (els.author.value || '').trim(),
       arrangedBy: ed.arrangedBy || '',
       transcribedBy: ed.transcribedBy || '',
       permission: ed.permission || '',
-      isComposed: ed.isComposed !== false,
+      type: ed.type || 'composed',
       bpm,
+      pitch,
+      version: 3,
+      data,
+      reverb: ed.reverb === true,
+      instruments: buildSheetInstruments(),
+      columns,
+      pitchLevel,
+      isComposed,
       bitsPerPage: Number(ed.bitsPerPage) || 16,
-      pitchLevel: Number(ed.pitchLevel) || 0,
       isEncrypted: false,
       songNotes
-    }];
-    return JSON.stringify(sheet, null, 2);
+    };
+    if (ed.source) sheet.source = ed.source;
+    if (ed.sourceRepository) sheet.sourceRepository = ed.sourceRepository;
+    return JSON.stringify([sheet], null, 2);
   }
 
   async function doSave(forceAs) {
@@ -1043,7 +1161,16 @@ window.ScoreEditor = (() => {
     ed.permission = '';
     ed.isComposed = true;
     ed.bitsPerPage = 16;
+    ed.pitch = 'C';
     ed.pitchLevel = 0;
+    ed.type = 'composed';
+    ed.reverb = false;
+    ed.data = null;
+    ed.sheetInstruments = null;
+    ed.rawColumns = null;
+    ed.origNotes = null;
+    ed.source = '';
+    ed.sourceRepository = '';
     ed.bpm = 120;
     ed.notes = [];
     els.name.value = ed.name;
@@ -1069,7 +1196,11 @@ window.ScoreEditor = (() => {
 
     const list = [];
     const seen = new Set();
+    const orig = [];
     for (let i = 0; i < notesFlat.length; i += 3) {
+      const rawT = Number(notesFlat[i]);
+      const rawIdx = Math.round(Number(notesFlat[i + 1]));
+      if (Number.isFinite(rawT) && Number.isFinite(rawIdx)) orig.push({ time: Math.round(rawT), idx: rawIdx });
       const t = snapTo(notesFlat[i], meta && meta.bpm);
       const idx = notesFlat[i + 1];
       if (!Number.isFinite(t) || !Number.isFinite(idx)) continue;
@@ -1079,6 +1210,7 @@ window.ScoreEditor = (() => {
       list.push({ t, idx });
     }
     list.sort((a, b) => a.t - b.t);
+    orig.sort((a, b) => a.time - b.time || a.idx - b.idx);
 
     ed.file = (meta && meta.file) || '';
     ed.keymap = (keymap || []).slice();
@@ -1089,8 +1221,20 @@ window.ScoreEditor = (() => {
     ed.permission = (meta && meta.permission) || '';
     ed.isComposed = !(meta && meta.isComposed === false);
     ed.bitsPerPage = Number(meta && meta.bitsPerPage) || 16;
-    ed.pitchLevel = Number(meta && meta.pitchLevel) || 0;
-    ed.bpm = Math.max(30, Math.min(300, Number(meta && meta.bpm) || 120));
+    ed.type = (meta && meta.type) || 'composed';
+    ed.reverb = !!(meta && meta.reverb);
+    ed.data = meta && meta.data && typeof meta.data === 'object' ? JSON.parse(JSON.stringify(meta.data)) : null;
+    ed.sheetInstruments = meta && Array.isArray(meta.sheetInstruments) ? JSON.parse(JSON.stringify(meta.sheetInstruments)) : null;
+    ed.rawColumns = meta && Array.isArray(meta.rawColumns) ? meta.rawColumns : null;
+    ed.origNotes = orig;
+    ed.source = (meta && meta.source) || '';
+    ed.sourceRepository = (meta && meta.sourceRepository) || '';
+    ed.pitch = normalizeSkyPitch(meta && meta.pitch);
+    ed.pitchLevel = Number.isFinite(Number(meta && meta.pitchLevel)) ? Math.round(Number(meta.pitchLevel)) : NaN;
+    if (ed.pitch) ed.pitchLevel = Math.max(0, SKY_PITCHES.indexOf(ed.pitch));
+    else if (ed.pitchLevel >= 0 && ed.pitchLevel < SKY_PITCHES.length) ed.pitch = SKY_PITCHES[ed.pitchLevel];
+    else { ed.pitch = SKY_PITCHES[0]; ed.pitchLevel = 0; }
+    ed.bpm = Math.max(MIN_BPM, Math.min(MAX_BPM, Number(meta && meta.bpm) || 120));
     ed.notes = list;
 
     let last = 0;
@@ -1115,7 +1259,7 @@ window.ScoreEditor = (() => {
   }
 
   function snapTo(t, bpm) {
-    const s = Math.max(15, (60000 / (bpm > 20 && bpm < 400 ? bpm : 120)) / 4);
+    const s = Math.max(15, (60000 / (bpm > 20 && bpm <= MAX_BPM ? bpm : 120)) / 4);
     return Math.round(Number(t) / s) * s;
   }
 

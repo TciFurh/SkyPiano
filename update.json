@@ -1,12 +1,12 @@
 {
-  "version": "1.17.2",
-  "updatedAt": "2026-12-24T13:35:06.404Z",
-  "notes": "### 修复\r\n\r\n- **导出曲谱兼容 SkyStudio 格式**：编辑器保存 / 导出 JSON 改为 SkyStudio 原生结构——`key` 由 `Key0` 改为 `1Key0`（第一层乐器编号 + 键位），补全 `arrangedBy`、`transcribedBy`、`permission`、`isComposed`、`bitsPerPage` 等字段，BPM 取整；同一时刻的和弦音按时间、键位排序并去重。转谱后在编辑器保存的文件可直接导入 SkyStudio 及其他兼容 SkyStudio 格式的软件，本程序也能正常读回。\r\n- **编辑已有曲谱保留元数据**：打开曲库里的 SkyStudio 曲谱再保存时，原来的 `pitchLevel`（移调）、`bitsPerPage`、`isComposed`、`arrangedBy`、`transcribedBy`、`permission` 不再被重置，按原值写回。",
+  "version": "1.18.0",
+  "updatedAt": "2026-12-24T15:09:45.939Z",
+  "notes": "### 新增\r\n\r\n- **兼容 SkyStudio v3 / Sky Music Nightly 扩展曲谱**：曲谱解析同时支持 `songNotes` 与 `columns` 网格（含 v1/v2 二进制层与 v3 十六进制层，多层自动拆成多声部），只有 `columns` 没有 `songNotes` 的文件也能读取；同时识别并保留 `type`、`version`、`pitch`（调性）、`data`、`reverb`、`instruments`、`source`、`sourceRepository` 等扩展元数据。\r\n- **导出写入 v3 扩展结构**：保存 / 导出曲谱时同时写入 `version: 3`、`data`、`instruments`、`pitch` 与 `columns` 网格，外部软件无论读取 `songNotes` 还是 `columns` 都能得到一致的时间与和弦；音符未改动时原样保留已有 `columns`。转谱识别出的调性会写入曲谱（如 `♭D` → `Db`）。\r\n- **编辑器 BPM 上限提升至 960**：兼容 SkyStudio 曲库中 315 / 720 等高 BPM 曲谱，打开后不再被压到 300。\r\n\r\n### 修复\r\n\r\n- 打开只有 `columns` 的 v3 曲谱时按每列速度倍率还原时间，不再报「未找到 songNotes 字段」。",
   "files": [
     {
       "path": "package.json",
       "size": 598,
-      "sha1": "084a5fa1616c7d01ede080eb45a41bb8116a1779"
+      "sha1": "a899950a910e288cf6859bf74e3b9bae42361da0"
     },
     {
       "path": "src/main/film.js",
@@ -20,8 +20,8 @@
     },
     {
       "path": "src/main/main.js",
-      "size": 69180,
-      "sha1": "dd21fc38259a2868ed62bdc2070e4571e65ee9a7"
+      "size": 69508,
+      "sha1": "29c1f7c8056e0a70aac2f6f9a89a70f6cb47a549"
     },
     {
       "path": "src/main/midi.js",
@@ -30,8 +30,8 @@
     },
     {
       "path": "src/main/parser.js",
-      "size": 5756,
-      "sha1": "2e7a23069107f3d041e685c65c69be3f91a1da09"
+      "size": 10073,
+      "sha1": "484b04297e8fe1e77ccefbf229ab3fb0b0b9c677"
     },
     {
       "path": "src/main/player-worker.js",
@@ -75,8 +75,8 @@
     },
     {
       "path": "src/renderer/editor.js",
-      "size": 40005,
-      "sha1": "febb05aea3ca1413c35b12db78de087ef904f362"
+      "size": 46301,
+      "sha1": "08798988c90d3da6bdd28a242254da46175ff902"
     },
     {
       "path": "src/renderer/index.html",
@@ -110,8 +110,8 @@
     },
     {
       "path": "src/renderer/transcribe.js",
-      "size": 16637,
-      "sha1": "61cb11b2b291b868f9456a0495dfb75203b92ed9"
+      "size": 16670,
+      "sha1": "b0dd4c80abbad9ce9157cfb8663154385dd3577e"
     }
   ]
 }
