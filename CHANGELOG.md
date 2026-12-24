@@ -2,6 +2,13 @@
 
 本文件按时间倒序记录每个版本的改动。安装包与免安装包见 [Releases](https://gitee.com/Tloml-Starry/SkyPiano/releases)。
 
+## v1.17.2 — 2026-12-24
+
+### 修复
+
+- **导出曲谱兼容 SkyStudio 格式**：编辑器保存 / 导出 JSON 改为 SkyStudio 原生结构——`key` 由 `Key0` 改为 `1Key0`（第一层乐器编号 + 键位），补全 `arrangedBy`、`transcribedBy`、`permission`、`isComposed`、`bitsPerPage` 等字段，BPM 取整；同一时刻的和弦音按时间、键位排序并去重。转谱后在编辑器保存的文件可直接导入 SkyStudio 及其他兼容 SkyStudio 格式的软件，本程序也能正常读回。
+- **编辑已有曲谱保留元数据**：打开曲库里的 SkyStudio 曲谱再保存时，原来的 `pitchLevel`（移调）、`bitsPerPage`、`isComposed`、`arrangedBy`、`transcribedBy`、`permission` 不再被重置，按原值写回。
+
 ## v1.17.1 — 2026-12-21
 
 ### 修复

@@ -25,6 +25,13 @@ window.ScoreEditor = (() => {
     name: '',
     author: '',
     bpm: 120,
+    // 保留原曲谱的 SkyStudio 元数据，保存时原样写回
+    arrangedBy: '',
+    transcribedBy: '',
+    permission: '',
+    isComposed: true,
+    bitsPerPage: 16,
+    pitchLevel: 0,
     notes: [],
     playhead: 0,
     playing: false,
@@ -763,6 +770,12 @@ window.ScoreEditor = (() => {
     ed.file = '';
     ed.name = name || '';
     ed.author = author || '';
+    ed.arrangedBy = '';
+    ed.transcribedBy = '';
+    ed.permission = '';
+    ed.isComposed = true;
+    ed.bitsPerPage = 16;
+    ed.pitchLevel = 0;
     ed.bpm = Math.max(30, Math.min(300, Number(bpm) || 120));
     const s = snapMs();
     const seen = new Set();
@@ -854,16 +867,33 @@ window.ScoreEditor = (() => {
   }
 
   /* ───────── 保存 / 导出 ───────── */
+  /** 导出为 SkyStudio 原生 JSON 格式：顶层数组 + 1Key{n} 键名（外层软件可直接导入） */
   function buildJson(name) {
-    const songNotes = ed.notes
+    const seen = new Set();
+    const songNotes = [];
+    ed.notes
       .slice()
-      .sort((a, b) => a.t - b.t)
-      .map((n) => ({ time: Math.round(n.t), key: 'Key' + n.idx }));
+      .sort((a, b) => a.t - b.t || a.idx - b.idx)
+      .forEach((n) => {
+        const idx = Math.round(Number(n.idx));
+        if (!Number.isFinite(idx) || idx < 0 || idx > 14) return;
+        const time = Math.max(0, Math.round(Number(n.t) || 0));
+        const uid = time + ':' + idx;
+        if (seen.has(uid)) return;
+        seen.add(uid);
+        songNotes.push({ time, key: '1Key' + idx });
+      });
+    const bpm = Math.max(30, Math.min(300, Math.round(Number(ed.bpm) || 120)));
     const sheet = [{
       name,
       author: (els.author.value || '').trim(),
-      bpm: ed.bpm,
-      pitchLevel: 0,
+      arrangedBy: ed.arrangedBy || '',
+      transcribedBy: ed.transcribedBy || '',
+      permission: ed.permission || '',
+      isComposed: ed.isComposed !== false,
+      bpm,
+      bitsPerPage: Number(ed.bitsPerPage) || 16,
+      pitchLevel: Number(ed.pitchLevel) || 0,
       isEncrypted: false,
       songNotes
     }];
@@ -1008,6 +1038,12 @@ window.ScoreEditor = (() => {
     ed.keymap = (keymap || []).slice();
     ed.name = scoreName || '';
     ed.author = '';
+    ed.arrangedBy = '';
+    ed.transcribedBy = '';
+    ed.permission = '';
+    ed.isComposed = true;
+    ed.bitsPerPage = 16;
+    ed.pitchLevel = 0;
     ed.bpm = 120;
     ed.notes = [];
     els.name.value = ed.name;
@@ -1048,6 +1084,12 @@ window.ScoreEditor = (() => {
     ed.keymap = (keymap || []).slice();
     ed.name = (meta && meta.name) || '';
     ed.author = (meta && meta.author) || '';
+    ed.arrangedBy = (meta && meta.arrangedBy) || '';
+    ed.transcribedBy = (meta && meta.transcribedBy) || '';
+    ed.permission = (meta && meta.permission) || '';
+    ed.isComposed = !(meta && meta.isComposed === false);
+    ed.bitsPerPage = Number(meta && meta.bitsPerPage) || 16;
+    ed.pitchLevel = Number(meta && meta.pitchLevel) || 0;
     ed.bpm = Math.max(30, Math.min(300, Number(meta && meta.bpm) || 120));
     ed.notes = list;
 

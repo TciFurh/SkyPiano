@@ -986,7 +986,11 @@ function registerIpc() {
         meta: {
           name: score.name,
           author: score.author,
+          arrangedBy: score.arrangedBy,
           transcribedBy: score.transcribedBy,
+          permission: score.permission,
+          isComposed: score.isComposed,
+          bitsPerPage: score.bitsPerPage,
           bpm: score.bpm,
           pitchLevel: score.pitchLevel,
           instruments: score.instruments,

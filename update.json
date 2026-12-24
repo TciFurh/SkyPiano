@@ -1,12 +1,12 @@
 {
-  "version": "1.17.1",
-  "updatedAt": "2026-12-21T04:11:27.608Z",
-  "notes": "### 修复\n\n- **音频 / 视频转谱和弦识别**：重写识别算法——新增调性自动识别（12 个大调，也可手动指定）与 2048 窗频谱增量分析，支持同时识别最多三音（三指和弦），已经按下的延音不会重复报音；默认「自动和弦（最多三音）」，界面新增调性选择与和弦数量统计。\n- **转谱 BPM 与节奏对齐**：BPM 改用起音脉冲自相关粗估 + 1/16 拍网格拟合精修（示例视频由误判 76 修正为 112.9），量化时自动拟合网格相位并剔除明显离格的伪起音，开头空白自动裁剪。\n- 实测《Lightning Moment》三指版（D 调）视频：由 285 个全单音提升为 588 个音符、144 处和弦（三音 63 处），识别调性 D 调（音阶匹配 99%），在编辑器中可正常打开并逐音微调。",
+  "version": "1.17.2",
+  "updatedAt": "2026-12-24T13:35:06.404Z",
+  "notes": "### 修复\r\n\r\n- **导出曲谱兼容 SkyStudio 格式**：编辑器保存 / 导出 JSON 改为 SkyStudio 原生结构——`key` 由 `Key0` 改为 `1Key0`（第一层乐器编号 + 键位），补全 `arrangedBy`、`transcribedBy`、`permission`、`isComposed`、`bitsPerPage` 等字段，BPM 取整；同一时刻的和弦音按时间、键位排序并去重。转谱后在编辑器保存的文件可直接导入 SkyStudio 及其他兼容 SkyStudio 格式的软件，本程序也能正常读回。\r\n- **编辑已有曲谱保留元数据**：打开曲库里的 SkyStudio 曲谱再保存时，原来的 `pitchLevel`（移调）、`bitsPerPage`、`isComposed`、`arrangedBy`、`transcribedBy`、`permission` 不再被重置，按原值写回。",
   "files": [
     {
       "path": "package.json",
       "size": 598,
-      "sha1": "dadc2eb41051778b26e14a36f17d883b8a5128f1"
+      "sha1": "084a5fa1616c7d01ede080eb45a41bb8116a1779"
     },
     {
       "path": "src/main/film.js",
@@ -20,8 +20,8 @@
     },
     {
       "path": "src/main/main.js",
-      "size": 69018,
-      "sha1": "004bf72641266f10dd744e39ac51dd8e2e71697a"
+      "size": 69180,
+      "sha1": "dd21fc38259a2868ed62bdc2070e4571e65ee9a7"
     },
     {
       "path": "src/main/midi.js",
@@ -30,8 +30,8 @@
     },
     {
       "path": "src/main/parser.js",
-      "size": 5580,
-      "sha1": "85e6524a85f2be5a039ab9db211590acfe2cfbc9"
+      "size": 5756,
+      "sha1": "2e7a23069107f3d041e685c65c69be3f91a1da09"
     },
     {
       "path": "src/main/player-worker.js",
@@ -75,8 +75,8 @@
     },
     {
       "path": "src/renderer/editor.js",
-      "size": 38400,
-      "sha1": "bccf22b47e1d0e39bfa1db9b09b15550029a1181"
+      "size": 40005,
+      "sha1": "febb05aea3ca1413c35b12db78de087ef904f362"
     },
     {
       "path": "src/renderer/index.html",
