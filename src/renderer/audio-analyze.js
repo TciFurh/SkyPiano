@@ -40,6 +40,109 @@
   const H3 = 0.14;
   const H4 = 0.07;
 
+  // ── 槽位谐波模板（按主音为相对 0 号键的 15 键实测：各次谐波相对基频的幅度比） ──
+  // 用来区分「新按下的音」与「上一拍仍在延音的音」：高次谐波衰减快，重新击键会重新抬升。
+  const SLOT_T = [
+    [1, 1.24, 0.16, 0.12, 0.10],
+    [1, 1.62, 0.12, 0.31, 0.20],
+    [1, 0.76, 0.21, 0.07, 0.03],
+    [1, 0.72, 0.25, 0.16, 0.07],
+    [1, 0.5, 0.11, 0.04, 0.01],
+    [1, 0.12, 0.04, 0.03, 0.02],
+    [1, 0.14, 0.07, 0.04, 0.02],
+    [1, 0.06, 0.35, 0.12, 0.15],
+    [1, 0.14, 0.37, 0.07, 0.16],
+    [1, 0.23, 0.09, 0.06, 0.12],
+    [1, 0.2, 0.06, 0.05, 0.08],
+    [1, 0.02, 0.02, 0.01, 0],
+    [1, 0.09, 0.02, 0.01, 0],
+    [1, 0.11, 0.02, 0.01, 0],
+    [1, 0.33, 0.02, 0.01, 0],
+  ];
+  const SLOT_MIN_UPPER = 0.12;
+  const SLOT_UPPER = SLOT_T.map((t) => {
+    const hs = [];
+    for (let h = 1; h < 5; h++) if (t[h] >= SLOT_MIN_UPPER) hs.push(h);
+    return hs;
+  });
+  const SLOT_N = 4096; // 槽位分析 FFT 长度（0.118s 窗补零，频率间隔约 5.4Hz）
+  const SLOT_POST_DELAY = 0.012; // 起音后窗起点
+  const SLOT_WIN_LEN = 0.118; // 起音前/后窗长度
+  const SLOT_PRE_GAP = 0.012; // 起音前窗终点距起音的时间
+  const SLOT_GAMMA = 0.7; // 基频差分时延音衰减系数
+  const SLOT_GAMMA_U = 0.5; // 高次谐波差分时延音衰减系数
+  const SLOT_MIN_A = 0.045; // 音符幅度下限（sensitivity=0.55 时）
+  const SLOT_U_MIN = 0.004; // 高次谐波增量有效下限
+
+  function slotMatch(fa, fb) {
+    return Math.abs(fa - fb) / Math.max(1, fa) < 0.008;
+  }
+
+  /**
+   * 在一个槽位上识别新按下的音（可为和弦）。
+   * 先做基频差分，再用高次谐波差分交叉验证：旧音延音时高次谐波只会下降，
+   * 重新击键/新击键才会让高次谐波抬起；选中一个音后扣掉它在其它候选音上的谐波投影。
+   * @returns {{idx:number, A:number}[]}
+   */
+  function classifySlot(Lpre, Lpost, fh, freqs, maxChord, sens) {
+    const tune = Math.max(0.45, Math.min(1.7, 1.55 - sens));
+    const minA = SLOT_MIN_A * tune;
+    const uMin = SLOT_U_MIN * tune;
+    const dl = new Float64Array(75);
+    const du = new Float64Array(75);
+    for (let i = 0; i < 75; i++) {
+      dl[i] = Math.max(0, Lpost[i] - SLOT_GAMMA * Lpre[i]);
+      du[i] = Math.max(0, Lpost[i] - SLOT_GAMMA_U * Lpre[i]);
+    }
+    const picked = [];
+    const subContrib = (arr, j, h) => {
+      let v = arr[j * 5 + h];
+      for (const p of picked) {
+        for (let g = 0; g < 5; g++) {
+          if (slotMatch(fh[j][h], fh[p.idx][g])) v -= p.A * SLOT_T[p.idx][g];
+        }
+      }
+      return v;
+    };
+    for (let iter = 0; iter < maxChord; iter++) {
+      let best = -1;
+      let bestA = 0;
+      let bestScore = 0;
+      for (let j = 0; j < 15; j++) {
+        if (picked.some((p) => p.idx === j)) continue;
+        const r1 = Math.max(0, subContrib(dl, j, 0));
+        if (r1 < 0.012 * tune) continue;
+        const ests = [{ h: 0, A: Math.min(r1, r1 / Math.max(0.25, SLOT_T[j][0])) }];
+        for (const h of SLOT_UPPER[j]) {
+          if (fh[j][h] > 4800) break;
+          const raw = subContrib(du, j, h);
+          ests.push({ h, A: raw > uMin ? raw / SLOT_T[j][h] : 0 });
+        }
+        const upper = ests.slice(1);
+        let A = r1;
+        if (upper.length >= 2) {
+          const vals = ests.map((e) => e.A).sort((a, b) => a - b);
+          A = vals.length % 2 ? vals[vals.length >> 1] : 0.5 * (vals[vals.length / 2 - 1] + vals[vals.length / 2]);
+          const pos = ests.filter((e) => e.A > 0).length;
+          if (pos < Math.ceil(ests.length * 0.5)) A = 0;
+        } else if (upper.length === 1) {
+          A = Math.min(r1, Math.max(ests[0].A, upper[0].A * 0.8));
+          if (upper[0].A <= 0) A = Math.min(r1, upper[0].A);
+        }
+        if (A < minA) continue;
+        const score = A * (1 + 0.15 * ests.length);
+        if (score > bestScore) {
+          bestScore = score;
+          best = j;
+          bestA = A;
+        }
+      }
+      if (best < 0) break;
+      picked.push({ idx: best, A: bestA });
+    }
+    return picked;
+  }
+
   /** 原地 radix-2 FFT */
   function fft(re, im) {
     const n = re.length;
@@ -210,11 +313,10 @@
     };
     let coarse = 120;
     let bestScore = -1;
-    for (let bpm = 60; bpm <= 180; bpm += 0.5) {
+    // 搜索到 240 BPM，覆盖 205 这类快歌；只看 lag 的本级与慢一倍印证，避免被半速倍频带偏
+    for (let bpm = 60; bpm <= 240; bpm += 0.5) {
       const lag = 60 / bpm;
-      let sc = acAt(lag) + 0.5 * acAt(lag / 2) + 0.5 * acAt(lag * 2);
-      const prior = bpm >= 85 && bpm <= 150 ? 1 : bpm >= 70 && bpm <= 165 ? 0.85 : 0.65;
-      sc *= prior;
+      const sc = acAt(lag) + 0.15 * acAt(lag / 2) + 0.5 * acAt(lag * 2);
       if (sc > bestScore) {
         bestScore = sc;
         coarse = bpm;
@@ -226,7 +328,7 @@
     let bestRmse = 1e9;
     let bestPhase = 0;
     const lo = Math.max(40, coarse * 0.96);
-    const hi = Math.min(200, coarse * 1.04);
+    const hi = Math.min(240, coarse * 1.04);
     for (let b = lo; b <= hi + 1e-6; b += 0.05) {
       const g = fitGrid(b, 24);
       if (g.rmse < bestRmse) {
@@ -255,12 +357,19 @@
     const hopSec = HOP / sr;
     const durationMs = (samples.length / sr) * 1000;
 
-    // 不足一帧时补零，保证短音频也能走完流程
+    // 复制并做峰值归一化，使谐波幅度阈值不随录音音量变化（阈值按峰值约 0.98 标定）
     const minLen = WINP + 4 * HOP;
-    let x = samples;
-    if (samples.length < minLen) {
-      x = new Float32Array(minLen);
-      x.set(samples);
+    const srcLen = samples.length;
+    let x = new Float32Array(Math.max(srcLen, minLen));
+    x.set(samples);
+    let peakAbs = 0;
+    for (let i = 0; i < srcLen; i++) {
+      const a = x[i] < 0 ? -x[i] : x[i];
+      if (a > peakAbs) peakAbs = a;
+    }
+    if (peakAbs > 1e-4) {
+      const gain = 0.98 / peakAbs;
+      if (Math.abs(gain - 1) > 0.005) for (let i = 0; i < srcLen; i++) x[i] *= gain;
     }
     const nFrames = Math.max(0, Math.floor((x.length - WIN) / HOP) + 1);
     const nFramesP = Math.max(0, Math.floor((x.length - WINP) / HOP) + 1);
@@ -400,7 +509,34 @@
     } else {
       keyConfidence = 1;
     }
-    const tonic = BASE * Math.pow(2, keyRoot / 12);
+    // 主音八度校正：同一个调名有多个八度，选出与录音实际音区最吻合的一组 15 键音高
+    // （例如 B 调用 B3..B5，而不是把整组键抬高到 B4..B6）
+    const baseTonic = BASE * Math.pow(2, keyRoot / 12);
+    let tonic = baseTonic;
+    let bestTonicScore = -1;
+    for (const mul of [0.5, 1, 2]) {
+      const candTonic = baseTonic * mul;
+      let score = 0;
+      for (let f = 0; f < nFramesP; f += 4) {
+        const b = f * KP;
+        for (let j = 0; j < 15; j++) {
+          const hz = candTonic * Math.pow(2, SCALE[j] / 12);
+          const bin = (hz * WINP) / sr;
+          const k0 = Math.floor(bin);
+          if (k0 < 1 || k0 + 2 >= KP) continue;
+          let m = 0;
+          for (let k = k0; k <= k0 + 2; k++) {
+            const v = specP[b + k];
+            if (v > m) m = v;
+          }
+          score += m * (j === 0 ? 1.4 : 1);
+        }
+      }
+      if (score > bestTonicScore) {
+        bestTonicScore = score;
+        tonic = candTonic;
+      }
+    }
     const freqs = SCALE.map((s) => tonic * Math.pow(2, s / 12));
 
     // ── BPM 与量化网格 ──
@@ -411,143 +547,106 @@
     const phase = bpmInfo.phase;
     const tightGrid = bpmInfo.rmse < gridSec * 0.16;
 
-    // ── 每个起音的音高 / 和弦 ──
-    const magP = (f, hz) => {
-      if (f < 0 || f >= nFramesP || !(hz > 0) || hz >= sr / 2) return 0;
-      const bin = (hz * WINP) / sr;
-      const k = Math.floor(bin);
-      if (k < 1 || k + 1 >= KP) return 0;
-      const fr = bin - k;
-      const b = f * KP + k;
-      return specP[b] * (1 - fr) + specP[b + 1] * fr;
-    };
-
-    const tune = 1 + (0.55 - sens) * 0.9; // 灵敏度越高阈值越低
-    const sRel = BASE_SREL * tune;
-    const dRel = BASE_DREL * tune;
-    const minD1 = MIN_D1 * tune;
     const calMs = typeof opts.calMs === 'number' ? opts.calMs : 0;
     const debug = opts.debug ? [] : null;
 
-    const events = [];
+    // ── 以八分音符为槽位做「新击键 / 和弦」识别 ──
+    // 1/16 网格里取同奇偶的一半个网格作为八分槽位；用起音强度投票决定落在偶数格还是奇数格
+    const slotSec = gridSec * 2;
+    let basePhase = phase;
+    let evenW = 0;
+    let oddW = 0;
     for (const o of onsets) {
-      const tSec = o.f * hopSec;
-      // 紧网格时：离 1/16 网格太远的起音多为噪声 / 误触发，丢弃
-      if (tightGrid) {
-        let res = (tSec - phase) % gridSec;
-        if (res < 0) res += gridSec;
-        if (res > gridSec / 2) res -= gridSec;
-        if (Math.abs(res) > gridSec * 0.32) {
-          if (debug) debug.push({ f: o.f, v: +o.v.toFixed(1), t: +(tSec * 1000).toFixed(1), offGrid: true });
-          continue;
-        }
-      }
-      const preF = o.f - PRE_HOP;
-      const postF = Math.min(nFramesP - 1, o.f + POST_HOP);
-      if (postF < 0) continue;
-      const postBase = postF * KP;
-      let postMax = 0;
-      for (let k = 1; k < KP; k++) {
-        const v = specP[postBase + k];
-        if (v > postMax) postMax = v;
-      }
-      if (postMax <= 1e-6) continue;
+      const t = o.f * hopSec;
+      const k = Math.round((t - phase) / gridSec);
+      if ((Math.abs(k) % 2) === 0) evenW += o.v;
+      else oddW += o.v;
+    }
+    if (oddW > evenW) basePhase += gridSec;
 
-      const d1 = new Float64Array(15);
-      const sTot = new Float64Array(15);
-      for (let j = 0; j < 15; j++) {
-        const f0 = freqs[j];
-        let dBase = 0;
-        for (let h = 0; h < HW.length; h++) {
-          const fh = f0 * (h + 1);
-          if (fh > 4800) break;
-          let pre = 0;
-          for (let q = preF - 2; q <= preF; q++) {
-            const m = magP(q, fh);
-            if (m > pre) pre = m;
-          }
-          const d = magP(postF, fh) - pre;
-          if (d > 0) {
-            if (h === 0) dBase = d;
-            sTot[j] += HW[h] * d;
-          }
-        }
-        d1[j] = Math.max(0, dBase) / postMax;
-        sTot[j] /= postMax;
-      }
-      let topD1 = 0;
-      let topS = 0;
-      for (let j = 0; j < 15; j++) {
-        if (d1[j] > topD1) topD1 = d1[j];
-        if (sTot[j] > topS) topS = sTot[j];
-      }
-      if (topD1 < 0.02) {
-        if (debug) debug.push({ f: o.f, v: +o.v.toFixed(1), t: +(tSec * 1000).toFixed(1), silent: true });
-        continue;
-      }
+    const fh = [];
+    for (let j = 0; j < 15; j++) {
+      fh.push([]);
+      for (let h = 0; h < 5; h++) fh[j].push(freqs[j] * (h + 1));
+    }
 
-      // 贪心选最多 maxChord 个音：先看基频增量与谐波总分双阈值，选中后扣掉它的谐波投影
-      const dA = Array.from(d1);
-      const sA = Array.from(sTot);
-      const picked = [];
-      for (let iter = 0; iter < maxChord; iter++) {
-        let best = -1;
-        let bestScore = -1;
-        for (let j = 0; j < 15; j++) {
-          if (picked.includes(j)) continue;
-          if (dA[j] < Math.max(minD1, topD1 * dRel)) continue;
-          if (sA[j] < topS * sRel) continue;
-          if (sA[j] > bestScore) {
-            bestScore = sA[j];
-            best = j;
+    const slotM = Math.max(64, Math.floor(SLOT_WIN_LEN * sr));
+    let slotN = 4096;
+    while (slotN < slotM * 2) slotN <<= 1;
+    const slotDf = sr / slotN;
+    const slotWin = new Float64Array(slotM);
+    for (let i = 0; i < slotM; i++) slotWin[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (slotM - 1));
+    const sRe = new Float64Array(slotN);
+    const sIm = new Float64Array(slotN);
+    const slotNorm = 4 / slotM;
+    const slotMag = (t0, out) => {
+      sRe.fill(0);
+      sIm.fill(0);
+      const s0 = Math.round(t0 * sr);
+      for (let i = 0; i < slotM; i++) {
+        const p = s0 + i;
+        if (p >= 0 && p < x.length) sRe[i] = x[p] * slotWin[i];
+      }
+      fft(sRe, sIm);
+      for (let j = 0; j < 15; j++) {
+        for (let h = 0; h < 5; h++) {
+          const fq = fh[j][h];
+          const idx = j * 5 + h;
+          if (fq <= 0 || fq >= sr / 2) {
+            out[idx] = 0;
+            continue;
           }
-        }
-        if (best < 0) break;
-        picked.push(best);
-        const base = dA[best];
-        for (let k = 0; k < 15; k++) {
-          if (picked.includes(k)) continue;
-          const ratio = freqs[k] / freqs[best];
-          if (Math.abs(ratio - 2) < 0.04) {
-            dA[k] = Math.max(0, dA[k] - H2 * base);
-            sA[k] = Math.max(0, sA[k] - H2 * base);
-          } else if (Math.abs(ratio - 3) < 0.04) {
-            dA[k] = Math.max(0, dA[k] - H3 * base);
-            sA[k] = Math.max(0, sA[k] - H3 * base);
-          } else if (Math.abs(ratio - 4) < 0.04) {
-            dA[k] = Math.max(0, dA[k] - H4 * base);
-            sA[k] = Math.max(0, sA[k] - H4 * base);
+          const bin = fq / slotDf;
+          const k0 = Math.floor(bin);
+          if (k0 < 1 || k0 + 1 >= slotN / 2) {
+            out[idx] = 0;
+            continue;
           }
+          const fr = bin - k0;
+          const m0 = Math.sqrt(sRe[k0] * sRe[k0] + sIm[k0] * sIm[k0]);
+          const m1 = Math.sqrt(sRe[k0 + 1] * sRe[k0 + 1] + sIm[k0 + 1] * sIm[k0 + 1]);
+          out[idx] = slotNorm * (m0 * (1 - fr) + m1 * fr);
         }
       }
+    };
+
+    const Lpre = new Float64Array(75);
+    const Lpost = new Float64Array(75);
+    const events = [];
+    let firstSlot = -1;
+    const durSec = durationMs / 1000;
+    for (let n = 0; ; n++) {
+      const tSec = basePhase + n * slotSec;
+      if (tSec > durSec + 0.02) break;
+      if (tSec < -0.02) continue;
+      if (tSec > 0.02) {
+        slotMag(tSec - SLOT_PRE_GAP - SLOT_WIN_LEN, Lpre);
+        slotMag(tSec + SLOT_POST_DELAY, Lpost);
+      } else {
+        Lpre.fill(0);
+        slotMag(tSec + SLOT_POST_DELAY, Lpost);
+      }
+      const picked = classifySlot(Lpre, Lpost, fh, freqs, maxChord, sens);
       if (!picked.length) continue;
-      const conf = d1[picked[0]] || topD1;
-
-      // 量化到 1/16 拍网格
-      const slot = Math.round((tSec - phase) / gridSec);
-      const tq = (phase + slot * gridSec) * 1000 + calMs;
-      if (debug) debug.push({ f: o.f, v: +o.v.toFixed(1), t: +(tSec * 1000).toFixed(1), tq: +tq.toFixed(1), bestIdx: picked[0], conf: +conf.toFixed(3), picked: picked.slice() });
-      for (const idx of picked) {
-        events.push({ tq, slot, idx, conf: sTot[idx], onsetF: o.f, first: idx === picked[0] });
+      if (firstSlot < 0) firstSlot = n;
+      if (debug) {
+        debug.push({
+          slot: n,
+          t: +(tSec * 1000).toFixed(1),
+          picked: picked.map((p) => ({ idx: p.idx, A: +p.A.toFixed(3) })),
+        });
       }
+      for (const p of picked) events.push({ slot: n, idx: p.idx, conf: p.A });
     }
 
-    // ── 按量化格合并、按置信度保留最多 maxChord 个音 ──
-    const bySlot = new Map();
-    for (const ev of events) {
-      if (!bySlot.has(ev.slot)) bySlot.set(ev.slot, new Map());
-      const slot = bySlot.get(ev.slot);
-      const prev = slot.get(ev.idx);
-      if (!prev || prev.conf < ev.conf) slot.set(ev.idx, ev);
-    }
-    let slots = [...bySlot.keys()].sort((a, b) => a - b);
-    // 裁掉开头空白：第一格对齐到 0ms
-    const minSlot = slots.length ? slots[0] : 0;
+    // 裁掉开头空白：第一个有音的槽位对齐到 0ms
+    const slotMs = slotSec * 1000;
     const notes = [];
-    for (const s of slots) {
-      const arr = [...bySlot.get(s).values()].sort((a, b) => b.conf - a.conf).slice(0, maxChord);
-      const t = Math.round((s - minSlot) * gridMs);
-      for (const ev of arr) notes.push({ t: Math.max(0, t), idx: ev.idx });
+    if (firstSlot >= 0) {
+      for (const ev of events) {
+        const t = Math.max(0, Math.round((ev.slot - firstSlot) * slotMs + calMs));
+        notes.push({ t, idx: ev.idx });
+      }
     }
     notes.sort((a, b) => a.t - b.t || a.idx - b.idx);
     const limited = notes.slice(0, MAX_NOTE * 100);
@@ -562,7 +661,7 @@
       onsets: onsets.length,
       raw: events.length,
       durationMs,
-      grid: gridMs,
+      grid: slotMs,
       bpmRmse: Math.round(bpmInfo.rmse * 10000) / 10,
       debug,
     };

@@ -64,7 +64,7 @@ window.Transcriber = (() => {
       '    <button class="mini-btn is-primary" id="trStart">开始识别</button>',
       '    <button class="mini-btn is-hidden" id="trCancel">取消</button>',
       '  </div>',
-      '  <p class="tr-note">原理：先检测每个音的起音，再用频谱增量同时识别同一时刻按下的多个键（默认最多三音，适合三指和弦，已按下的延音不会重复报音）；调性会自动识别大调主音（C / D / …），也可手动指定；BPM 自动估测后对齐到 1/16 拍网格。适合钢琴 / 八音盒 / 笛子等清晰录音与演奏视频；带复杂伴奏的歌曲仍可能有误识别，生成后可在编辑器里逐音微调。视频会从头播放一遍来抓取声音（最多 8 分钟，请勿静音播放）。</p>',
+      '  <p class="tr-note">原理：先检测起音并估测 BPM，把音频对齐到八分音符槽位；每个槽位对比起音前 / 起音后的基频与高次谐波谱，只有真正新按下（或重新击键）的音才会被记为音符，旧音延音不会重复报音；同一槽位可识别最多三个同时音（三指和弦），选中后扣掉其谐波投影避免八度鬼影。调性会自动识别大调主音（C / D / …）并选择与录音音区匹配的八度，也可手动指定。适合钢琴 / 八音盒 / 笛子等清晰录音与演奏视频；带复杂伴奏的歌曲仍可能有误识别，生成后可在编辑器里逐音微调。视频会从头播放一遍来抓取声音（最多 8 分钟，请勿静音播放）。</p>',
       '</div>',
     ].join('');
     document.body.appendChild(layer);
@@ -313,7 +313,7 @@ window.Transcriber = (() => {
       const chordText = chordGroups ? ` · ${chordGroups} 处和弦${tripleGroups ? `（三音 ${tripleGroups}）` : ''}` : '';
       els.resTitle.textContent = `识别到 ${res.notes.length} 个音符${chordText} · BPM ${res.bpm} · 约 ${(last / 1000).toFixed(1)}s`;
       const keyText = `${res.keyManual ? '指定调性' : '识别调性'} ${res.keyName} 调` + (res.keyManual ? '' : `（音阶匹配 ${Math.round((res.keyConfidence || 0) * 100)}%）`);
-      els.resSub.textContent = `${keyText} · 原始起音 ${res.onsets} 个 · 有效音符 ${res.raw} 个 · 量化网格 1/16 拍（${Math.round(res.grid)}ms）`;
+      els.resSub.textContent = `${keyText} · 原始起音 ${res.onsets} 个 · 有效音符 ${res.raw} 个 · 量化网格 1/8 拍（${Math.round(res.grid)}ms）`;
       els.result.classList.remove('is-hidden');
       els.progWrap.classList.add('is-hidden');
       return lastResult;
